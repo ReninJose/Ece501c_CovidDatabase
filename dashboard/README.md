@@ -1,11 +1,16 @@
 # COVID dashboard
 
-A read-only dashboard for `database/covid.db`. This milestone has one view: a county choropleth of
-cumulative reported COVID-19 deaths per 100,000 for each county area in the 50 states and DC, on one date,
-with Alaska and Hawaii insets.
+A read-only dashboard for `database/covid.db`, with two tabs:
+
+- **U.S. Map** (`#/map`): a county choropleth of cumulative reported COVID-19 deaths per 100,000 for each
+  county area in the 50 states and DC, on one date, with Alaska and Hawaii insets and timeline playback.
+- **County Trends** (`#/trends`): weekly net reported cases per 100,000 residents for up to eight counties,
+  as a line chart with a summary table.
 
 - `backend/`: FastAPI API. It opens the database with `mode=ro` and `PRAGMA query_only=ON`, so it cannot write to it.
-- `frontend/`: React + TypeScript + Vite, with MapLibre GL JS for the map.
+- `frontend/`: React + TypeScript + Vite, with MapLibre GL JS for the map and Plotly
+  (`plotly.js-basic-dist-min` 4.3.0) for the trends chart. Plotly is a separate chunk, loaded only when
+  County Trends is opened.
 
 ## Requirements
 
@@ -38,6 +43,12 @@ npm run dev       # http://127.0.0.1:5173, /api is proxied to port 8000
 ```
 
 Other scripts: `npm run typecheck` and `npm run build` (writes `dist/`).
+
+API tests (standard library only), with the API running, from the project root:
+
+```bash
+python -m unittest dashboard.backend.test_trends -v   # TRENDS_API=http://127.0.0.1:8001 for another port
+```
 
 ## API
 
@@ -77,6 +88,58 @@ The response is a GeoJSON `FeatureCollection` with one feature per county area i
 }
 ```
 
+### `GET /api/trends?fips=04019&fips=04013&start=YYYY-MM-DD&end=YYYY-MM-DD`
+
+Weekly net reported cases per 100,000 residents (see [Definitions](#definitions)) for every Sunday in
+`[start, end]`.
+
+- `fips`: required, 1 to 8 values (repeat the parameter). Each must be a five-digit FIPS code **as text** for
+  a county area in the 50 states + DC. Duplicates are dropped; the response keeps the request order.
+- `start`, `end`: optional, default to the first and last date in the data (2020-01-21, 2023-03-23). Each
+  must be a real calendar date in that range, and `start` must not be after `end`.
+- Anything else returns **422** with a `detail` message (malformed or unknown FIPS, more than 8 counties,
+  a malformed or impossible date such as 2021-02-30, a date out of range, `start` after `end`).
+- A range with no Sunday (for example Monday 2021-06-07 to Saturday 2021-06-12) returns 200 with empty `weeks`.
+- All values are bound parameters; the FIPS list is passed as one JSON array parameter (`json_each`).
+  The SQL is `backend/sql/trends.sql`.
+
+Example: `/api/trends?fips=04019&start=2021-05-30&end=2021-06-13` (values checked against SQLite; `meta` shortened):
+
+```json
+{
+  "meta": {"start": "2021-05-30", "end": "2021-06-13", "date_range": ["2020-01-21", "2023-03-23"],
+           "population_date": "2020-04-01", "week_end_weekday": "Sunday", "...": "..."},
+  "series": [{
+    "fips": "04019", "name": "Pima County", "state": "AZ", "population": 1043435,
+    "weeks": [
+      {"week_end": "2021-05-30", "net_cases": 591, "rate_per_100k": 56.639848193706364, "status": "reported"},
+      {"week_end": "2021-06-06", "net_cases": -24, "rate_per_100k": -2.3000953581200556, "status": "reported"},
+      {"week_end": "2021-06-13", "net_cases": 130, "rate_per_100k": 12.458849856483633, "status": "reported"}
+    ]
+  }]
+}
+```
+
+The 2021-06-06 week is a downward revision: cumulative cases went from 116,874 (2021-05-30) to 116,850.
+
+`status` says why a value is `null`; `net_cases` and `rate_per_100k` are `null` only when they cannot be computed:
+
+| `status` | Meaning | `net_cases` | `rate_per_100k` |
+|---|---|---|---|
+| `reported` | rows on t and t−7 with cases, and a population | number (may be 0 or negative) | number (may be 0 or negative) |
+| `no_end_row` | no `covid` row on the Sunday t | `null` | `null` |
+| `no_start_row` | no `covid` row exactly 7 days earlier | `null` | `null` |
+| `null_cases` | a row exists but `cases` is NULL | `null` | `null` |
+| `no_population` | no April 2020 population (or ≤ 0) | number | `null` |
+
+For example, Pima's first row is 2020-03-09, so the week ending 2020-03-08 is `no_end_row` and the week ending
+2020-03-15 is `no_start_row` (there is no row on 2020-03-08). The database has no NULL `cases` and no missing
+population, so the last two statuses are covered only by a unit test.
+
+### `GET /api/counties`
+
+Every county area in the 50 states + DC (3,144), for the County Trends selector: `[{"fips": "01001", "name": "Autauga County", "state": "AL", "population": ...}]`, sorted by state, then name. `population` is April 2020.
+
 ### `GET /api/boundaries`
 
 County boundaries for the 50 states and DC, as GeoJSON (`application/geo+json`, gzip-compressed, about 0.3 MB). Each feature has `properties.geoid` (five-digit text), `name` and `usps`. The file is validated at startup; features with an invalid GEOID or geometry, or a duplicate GEOID, are left out and reported in `boundary_coverage`. Returns 503 if the boundary file is missing or unreadable.
@@ -88,6 +151,13 @@ Returns the data's date range and whether the point and boundary files loaded.
 ## Definitions
 
 - **Deaths per 100,000** = cumulative reported deaths ÷ April 2020 population (`county_demographic.date = '2020-04-01'`) × 100,000. The API returns it unrounded.
+- **Weekly net reported cases per 100,000** (County Trends): for each Sunday t, (C(t) − C(t−7)) ÷ April 2020
+  population × 100,000, where C is cumulative reported cases and t−7 is exactly seven calendar days earlier.
+  The same definition as `report/sql/a1_weekly.sql`. Notes:
+  - C(t−7) may fall before the requested start date.
+  - No interpolation: if either row is missing, the week has no value (`null`), shown as a break in the line.
+  - A reported 0 stays 0, and negative weeks (downward revisions by the source) are kept, not clamped.
+  - The API returns it unrounded; the chart and table round to one decimal.
 - **Missing values are not zero.** `status` is one of:
   - `reported`: a row exists with values.
   - `no_row`: there is no `covid` row for that date.
@@ -116,6 +186,7 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
   Gray (Rate unavailable) indicates a missing record or a missing value needed to calculate the rate. A reported rate of zero appears in the lightest gold.
 - **Hover** (mouse) over a county to outline it and show its details.
 - **Click or tap** a county to pin its details and outline it in black. The pin stays until you close it (×), press Escape, or click or tap empty map.
+- **View County Trends** in pinned details pauses playback and opens County Trends for that county (see [Map ↔ County Trends](#map--county-trends)).
 - **Changing the date** recolours the counties and updates the pinned details. The map does not move.
 - **Zoom and pan** the main map; **Reset map view** returns all three maps to their starting view.
 - **Alaska and Hawaii insets** (lower left) are fixed views. Hover, click and tap work in them as on the main map. Alaska and Hawaii are also on the main map if you pan there.
@@ -128,6 +199,42 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
 - Frames come from `/api/snapshot`, one request at a time: the next frame is fetched while the current one is shown. A slow request holds the current frame (no blank map, no catch-up); a failed one pauses playback with a notice, and Resume retries it.
 - Picking a date cancels any pending frame, and Play cancels a pending manual date, so a late response never replaces what you chose.
 - The camera, legend and ranges never change; the pinned county's details update with each frame. Fills switch instantly (MapLibre does not animate feature-state colour changes), so reduced-motion settings need no special handling.
+
+## County Trends
+
+- **Open it** from the tab bar, from a link (`#/trends?counties=04019,04013&start=2021-01-03&end=2022-06-26`),
+  or from the map: **View County Trends** in a pinned county's details opens the tab with only that county
+  selected, over the full date range.
+- **Defaults:** Pima, Maricopa and Coconino (AZ), over the whole data range. **Reset filters** returns to them.
+- **Counties:** search by county name, state code or FIPS (`king wa`, `pima`, `04019`); arrow keys and Enter
+  pick a match, Backspace in the empty box removes the last county. Up to 8 counties. Each county keeps its
+  colour while it stays selected.
+- **Dates:** start and end are limited to the data range. Weeks end on Sundays.
+- **Chart:** weekly net reported cases per 100,000 residents. Hover (or tap) a point for the county, the
+  week-ending date and the rate. The zero line is drawn, so negative weeks are visible below it. A missing
+  week breaks the line instead of joining or zero-filling it; an isolated week between two gaps is drawn as a dot.
+- **Summary table** below the chart, per county: weeks with data, weeks without a rate, peak week ending, peak weekly cases per 100,000, and negative weeks.
+- **Empty and error states:**
+  - "No county selected".
+  - "No weeks in this range" when the range contains no Sunday.
+  - "No computable rate" when none of the selected counties has a rate. If only some lack one, they are
+    listed under the chart.
+  - "Check the dates" for a start after the end, a date out of range or an invalid date in a link.
+  - A link with unknown or malformed codes, or more than 8 counties, shows which codes were ignored.
+- **The URL** follows the filters (without adding history entries), so a view can be bookmarked or shared.
+  The County Trends tab link returns to the last filters used.
+
+### Map ↔ County Trends
+
+- Leaving the map by any route (tab bar, **View County Trends**, Back button, a link) pauses timeline playback;
+  the pending frame is dropped, so the date on screen is the one you return to.
+- The map stays mounted, off-stage at its normal size, while County Trends is shown. Returning keeps the
+  loaded date, the centre and zoom, and the pinned county and its details.
+  - It is not hidden with `display: none`: MapLibre would resize a hidden map to 0×0, which changes its zoom.
+  - Every element inside the off-stage map is forced hidden. MapLibre's expanded attribution sets
+    `visibility: visible`, which would otherwise show through over County Trends.
+- Opening `#/trends` directly does not load the map or its data until the U.S. Map tab is opened.
+- Escape unpins a county only while the map is shown.
 
 ## Data sources
 
@@ -171,3 +278,79 @@ The 20 database FIPS codes with no row never appear in the NYT data. They do hav
 - New York City boroughs: `36005 36047 36061 36081 36085`
 
 Aleutians West (`02016`) has a point at longitude +179.62, west of the antimeridian. In the boundary file its longitudes east of 180° are shifted by −360, so it spans −187.5 to −166.1 and sits next to the rest of Alaska.
+
+## County Trends verification (2026-11-29)
+
+**API** (`python -m unittest dashboard.backend.test_trends`, 19 tests, all pass):
+
+- **Default series vs the saved report.** For Pima, Maricopa and Coconino over the full range, every week with
+  a rate matches `report/results/a1_weekly.csv`: the same week-ending dates, the same net cases, and rates
+  within 1e-9 (157, 164 and 156 weeks). Each series has 165 Sundays, 2020-01-26 to 2023-03-19.
+  - The other weeks are `null`; they are the weeks before each county's first report.
+- **January 2022 peaks vs `report/results/a1_peaks.csv`** (the same population, week count and negative-week count):
+
+  | County | Peak week ending | Net cases | Per 100,000 |
+  |---|---|---|---|
+  | Coconino (04005) | 2022-01-16 | 3,580 | 2,467.196 |
+  | Maricopa (04013) | 2022-01-23 | 88,345 | 1,996.451 |
+  | Pima (04019) | 2022-01-23 | 18,308 | 1,754.589 |
+
+- **Week definition and edge cases.** Covered:
+  - t−7 before `start`;
+  - a range starting mid-week;
+  - negative revisions (Coconino 2021-05-23 −12 and 2021-05-30 −8; Pima 2021-06-06 −24 and 2022-05-01 −5);
+  - reported zeros (Maricopa, February 2020: rate 0, not null);
+  - missing rows (Clark County, ID `16033`, no rows 2020-07-22 to 07-27);
+  - a county with no data (`36061`, all null);
+  - `null_cases` / `no_population`;
+  - a range with no Sunday;
+  - duplicate FIPS.
+- **Invalid filters.** Each returns 422: malformed or unknown FIPS, Puerto Rico, missing `fips`, 9 counties,
+  2021-02-30, malformed dates, start after end, dates out of range, and SQL-injection-shaped input.
+- **Read-only.** The SHA-256 of `database/covid.db` is the same before and after the tests and browser checks.
+
+**About gaps in the data:** only 8 counties have missing days after their first report. All are in mid-2020, and
+none has a missing week *between* two computable weeks, so in real data every gap sits at the start of a series.
+The browser check of the line break therefore uses an injected response (below).
+
+**Browser** (Chrome; desktop 1440×900 window, mobile 390×844 in a same-origin iframe, since the window cannot be
+made that narrow):
+
+- **Direct links.** Opening `#/trends` shows the three default series. The plotted data and summary table match
+  the report: peaks on hover, e.g. "Coconino County, AZ · Week ending Jan 16, 2022 · 2,467.2 per 100,000".
+- **Line break.** With Pima's 2021-06-13 week set to `null` in an injected response, its line has two
+  segments, with a break at that week.
+- **Negative revision.** The −2.3 week (2021-06-06) plots below the zero line.
+- **Reported zero.** Maricopa's zero weeks in February 2020 plot on the zero line.
+- **Empty states.** Each was checked: no Sunday in the range, all-null counties (`36061`, `02060`), no county
+  selected, start after end, a date out of range, an invalid date in a link, unknown or malformed codes in a
+  link, and more than 8 counties.
+- **Selector.** Search ("king, wa") and Enter add a county; removing one keeps the other colours. Typing dates
+  in the date inputs works.
+- **Map to County Trends, desktop:**
+  1. Load a date, zoom, pin Pima, and start playback.
+  2. **View County Trends**: playback pauses, and only Pima is selected.
+  3. Back button or tab: the date, zoom, bounds, pin and popup are identical.
+  - Leaving with the tab bar also pauses playback; Resume continues afterwards.
+  - The County Trends tab link keeps the last filters.
+  - Escape on County Trends does not unpin the map.
+  - The inset popups' button works too.
+- **Map to County Trends, mobile:**
+  - The same flow by tap, during playback.
+  - No horizontal scroll on either tab.
+  - Tap targets are at least 44 px (tabs, inputs, chip remove buttons, popup button).
+  - The chart and its legend fit at 322 px.
+  - The summary table scrolls sideways inside its card.
+- **Existing behaviour.** Choropleth, hover, pin and Escape, timeline and Reset still work. No console errors.
+- **Map attribution.** With the map's attribution expanded, nothing from the off-stage map is visible over
+  County Trends (desktop and mobile). Returning to the map restores the date, zoom, bounds, pinned county and
+  popup exactly.
+- **Dark mode** (desktop and 390 px). The system theme could not be switched from the test browser, so it was
+  simulated: the page's `prefers-color-scheme: dark` rules forced on, `matchMedia` reporting dark, and
+  `color-scheme: dark`. Results:
+  - The chart uses the dark series palette on the dark surface; axis labels, legend and help text are readable.
+  - The tooltip has a visible edge in both themes.
+  - Contrast against the card (`#191919`): headers, axis ticks and help text 6.4:1; cells, row labels, legend
+    and tooltip text 15.3:1.
+  - At 390 px the table headers wrap to at most three lines and stay aligned with their values.
+- **Not checked:** the tooltip on a real touch screen. On mobile it was checked with mouse hover only.

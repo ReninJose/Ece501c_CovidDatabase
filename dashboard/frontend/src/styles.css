@@ -26,6 +26,10 @@
   --map-warn: #8a5a00;
   --map-warn-bg: #fff4d6;
   --ctrl: 32px; /* map button size; 44px on mobile */
+  /* Notices on the page's own surfaces (County Trends), flipping with the theme. */
+  --warn: #8a5a00;
+  --warn-bg: #fff4d6;
+  --warn-border: #ecd9a6;
   font-family: var(--font);
   color: var(--text);
   background: var(--page);
@@ -40,10 +44,15 @@
     --text-2: #9c9c9c;
     --border: #303030;
     --focus: #efefef;
+    --warn: #f0c66b;
+    --warn-bg: #2b2210;
+    --warn-border: #5a4520;
   }
 }
 
 * { box-sizing: border-box; }
+/* The hidden attribute must win over the display rules below (header controls, map layout). */
+[hidden] { display: none !important; }
 /* Type scale (px; the root font size stays at the browser default so rem dimensions do not shift):
    title 28 (24 on mobile) / 700, panel heading 16 / 500, body and controls 14 / 400,
    secondary 12-13. Weights 400, 500, 700 only: those are the Roboto weights loaded. */
@@ -77,6 +86,15 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .date { display: flex; flex-direction: column; flex-shrink: 0; font-size: 13px; color: var(--text-2); gap: var(--space-1); }
 .date input { font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 
+/* ---- Tabs: links (each tab has its own URL), the current one underlined ---- */
+.tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); }
+.tab {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-1);
+  color: var(--text-2); font-weight: 500; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab:hover { color: var(--text); }
+.tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--text); }
+
 .layout { flex: 1; display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
 /* overflow: hidden keeps inset popups from widening the page (sideways scroll on phones). */
 .map-wrap { position: relative; min-height: 360px; overflow: hidden; }
@@ -109,6 +127,78 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .legend li { display: grid; grid-template-columns: 18px 1fr; column-gap: var(--space-3); align-items: center; min-height: 20px; }
 /* Square swatches: the map fills areas. The inset ring keeps the palest gold visible on white. */
 .swatch { width: 18px; height: 14px; border-radius: 3px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+
+/* ---- County Trends: same cards, type scale and spacing as the map sidebar ---- */
+/* Both views share this box. The map stays mounted off-stage (same size, invisible, inert) while
+   County Trends is shown, so its camera, date and pinned popup are kept. */
+.views { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.views > main { flex: 1; min-height: 0; }
+.layout.offstage { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+/* Descendants too: MapLibre sets `visibility: visible` on the expanded attribution
+   (.maplibregl-ctrl-attrib.maplibregl-compact-show), which would otherwise show through over County Trends. */
+.layout.offstage * { visibility: hidden !important; }
+.trends-main { overflow-y: auto; }
+.trends-page { max-width: 1200px; margin: 0 auto; padding: var(--space-4) var(--space-5) var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+/* Cards may shrink below their content (a chart drawn at an earlier, wider size; the summary table). */
+.trends-page > * { min-width: 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-5); }
+.filters > .notice { flex-basis: 100%; }
+.county-select { flex: 1 1 360px; min-width: 0; display: grid; gap: var(--space-2); }
+.field-label { font-size: 13px; color: var(--text-2); }
+.filter-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); padding-top: 22px; }
+.filter-dates .timeline-btn { min-width: 0; }
+
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 2px 2px var(--space-3);
+  border: 1px solid var(--border); border-radius: 999px; background: var(--page); font-size: 14px; line-height: 1.4;
+}
+.chip-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.chip-remove {
+  width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.chip-remove:hover { color: var(--text); background: var(--border); }
+
+.combo { position: relative; }
+.combo input {
+  width: 100%; font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); min-height: 30px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.combo input:disabled { color: var(--text-2); }
+.combo-list {
+  position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; right: 0; max-height: 280px; overflow-y: auto;
+  list-style: none; margin: 0; padding: var(--space-1) 0; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+.combo-list li { padding: var(--space-2) var(--space-3); cursor: pointer; }
+.combo-list li.active { background: var(--page); }
+.combo-list .muted { font-size: 12px; margin-left: var(--space-1); }
+.combo-empty { color: var(--text-2); cursor: default !important; }
+
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+.chart-panel .chart-head h2 { margin-bottom: var(--space-1); }
+.chart-body { margin-top: var(--space-3); min-height: 340px; }
+.trends-chart { width: 100%; min-width: 0; overflow: hidden; }
+.chart-panel > .notice { margin-top: var(--space-3); }
+.empty {
+  display: grid; place-content: center; gap: var(--space-1); min-height: 340px; padding: var(--space-6) var(--space-4);
+  text-align: center; color: var(--text-2); border: 1px dashed var(--border); border-radius: 8px;
+}
+.empty-title { color: var(--text); font-size: 16px; font-weight: 500; }
+.empty p:not(.empty-title) { max-width: 520px; }
+.notice { margin: 0; padding: 6px var(--space-3); border: 1px solid var(--border); border-radius: 6px; font-size: 14px; line-height: 1.4; }
+.notice.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+
+.table-wrap { overflow-x: auto; }
+.summary { width: 100%; border-collapse: collapse; font-size: 14px; }
+.summary th, .summary td { padding: 6px var(--space-2); text-align: right; border-top: 1px solid var(--border); white-space: nowrap; }
+.summary thead th { border-top: none; color: var(--text-2); font-weight: 500; font-size: 13px; }
+/* Long headers wrap (balanced lines, bottom-aligned so the last line sits on the values); values stay on one line. */
+.summary thead th { white-space: normal; text-wrap: balance; vertical-align: bottom; line-height: 1.3; }
+.summary thead th:not(:first-child) { min-width: 92px; } /* at most three header lines */
+.summary th:first-child { text-align: left; padding-left: 0; }
+.summary tbody th { font-weight: 400; }
 
 /* ---- Map chrome: same font, spacing scale, borders and radius as the sidebar, fixed light inks ---- */
 /* Top-left row: Reset button, then notices. It wraps instead of overlapping, and stops short of the
@@ -173,6 +263,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .tip th { text-align: left; font-weight: 400; color: #666666; padding: 1px 12px 1px 0; }
 .tip td { text-align: right; }
 .tip-hint { color: #666666; font-size: 12px; margin-top: var(--space-1); }
+.tip-action {
+  display: block; width: 100%; margin-top: var(--space-2); min-height: var(--ctrl); padding: var(--space-1) var(--space-3);
+  font: inherit; font-size: 14px; font-weight: 500; color: var(--map-ink); background: var(--map-surface);
+  border: 1px solid var(--map-ink); border-radius: 6px; cursor: pointer;
+}
+.tip-action:hover { background: #f2f2f2; }
 .pinned .maplibregl-popup-content { padding-right: 32px; border-color: var(--map-ink); box-shadow: 0 0 0 0.5px var(--map-ink), 0 2px 8px rgba(0, 0, 0, 0.16); }
 .pinned .maplibregl-popup-close-button { font-size: 18px; width: 28px; height: 28px; color: var(--map-ink-2); border-radius: 0 7px 0 6px; }
 .pinned .maplibregl-popup-close-button:hover { color: var(--map-ink); background: #f2f2f2; }
@@ -188,7 +284,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .side { border-left: none; border-top: 1px solid var(--border); padding: var(--space-4); overflow: visible; }
   /* Comfortable tap targets (44px) for the map buttons, the date input and the list toggle. */
   :root { --ctrl: 44px; }
-  .date input, .timeline-btn { min-height: 44px; }
+  .date input, .timeline-btn, .combo input { min-height: 44px; }
+  .tabs { padding: 0 var(--space-4); }
+  .tab { min-height: 44px; }
+  .trends-main { overflow: visible; }
+  .views { flex: none; overflow: clip; } /* an off-stage map taller than the trends page adds no scroll */
+  /* Same width and 60vh map as on-stage; height follows its own content, not the trends page. */
+  .layout.offstage { bottom: auto; }
+  .trends-page { padding: var(--space-4); }
+  .filter-dates { padding-top: 0; }
+  .filter-dates .date { flex: 1 1 140px; }
+  .chip-remove { width: 44px; height: 44px; margin: -6px -2px -6px 0; } /* 44px target, chip stays compact */
+  .combo-list li { min-height: 44px; display: flex; align-items: center; }
   .panel details { padding-top: 0; }
   .panel summary { padding: var(--space-3) 0; min-height: 44px; }
   .pinned .maplibregl-popup-content { padding-right: 40px; }

@@ -108,19 +108,28 @@ interface View {
 
 interface Props {
   snapshot: Snapshot | null;
+  /** False while another tab is shown: the map stays mounted (camera, date and pin are kept) but hidden. */
+  active?: boolean;
+  /** "View County Trends" in a pinned popup. */
+  onViewTrends?: (fips: string) => void;
   onBasemap?: (state: BasemapState) => void;
   /** Short status notices shown in the map's top-left toolbar, after the Reset button. */
   notices?: ReactNode;
 }
 
-export default function USMap({ snapshot, onBasemap, notices }: Props) {
+export default function USMap({ snapshot, active = true, onBasemap, notices, onViewTrends }: Props) {
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const onViewTrendsRef = useRef(onViewTrends);
+  onViewTrendsRef.current = onViewTrends;
   const mainEl = useRef<HTMLDivElement>(null);
   const akEl = useRef<HTMLDivElement>(null);
   const hiEl = useRef<HTMLDivElement>(null);
   const insetsEl = useRef<HTMLDivElement>(null);
   const views = useRef<View[]>([]);
   const byFips = useRef(new globalThis.Map<string, CountyProperties>());
-  const pinned = useRef<{ popup: Popup; boundary: BoundaryProperties } | null>(null);
+  // body: the part of the pinned popup rewritten on each date; the button below it is never replaced.
+  const pinned = useRef<{ popup: Popup; boundary: BoundaryProperties; body: HTMLDivElement } | null>(null);
   const selected = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,17 +171,27 @@ export default function USMap({ snapshot, onBasemap, notices }: Props) {
       // setHTML, so each timeline frame would pull focus away from the Pause button.
       closeButton: true, closeOnClick: false, focusAfterOpen: false, offset: 10, className: "pinned",
       maxWidth: v.inset ? "220px" : "280px", ...(v.anchor ? { anchor: v.anchor } : {}),
-    })
-      .setLngLat(lngLat)
-      .setHTML(popupHTML(boundary, byFips.current.get(boundary.geoid)))
-      .addTo(v.map);
+    });
+    // Built once. Timeline frames rewrite only `body`: if the button were re-created every 850 ms
+    // (setHTML), a tap could press one button and release on its replacement, and no click would fire.
+    const body = document.createElement("div");
+    body.innerHTML = popupHTML(boundary, byFips.current.get(boundary.geoid));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tip-action";
+    button.dataset.trendsFips = boundary.geoid;
+    button.textContent = "View County Trends";
+    button.addEventListener("click", () => onViewTrendsRef.current?.(boundary.geoid));
+    const content = document.createElement("div");
+    content.append(body, button);
+    popup.setLngLat(lngLat).setDOMContent(content).addTo(v.map);
     popup.on("close", () => {
       if (pinned.current?.popup === popup) {
         pinned.current = null;
         setSelected(null);
       }
     });
-    pinned.current = { popup, boundary };
+    pinned.current = { popup, boundary, body };
     setSelected(boundary.geoid);
   };
 
@@ -316,7 +335,7 @@ export default function USMap({ snapshot, onBasemap, notices }: Props) {
     })();
 
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") unpin();
+      if (ev.key === "Escape" && activeRef.current) unpin(); // not while the map tab is hidden
     };
     document.addEventListener("keydown", onKey);
 
@@ -340,8 +359,15 @@ export default function USMap({ snapshot, onBasemap, notices }: Props) {
     byFips.current = new globalThis.Map(snapshot.features.map((f) => [f.properties.fips, f.properties]));
     for (const v of views.current) if (v.ready) applyRates(v);
     const p = pinned.current;
-    if (p) p.popup.setHTML(popupHTML(p.boundary, byFips.current.get(p.boundary.geoid)));
+    if (p) p.body.innerHTML = popupHTML(p.boundary, byFips.current.get(p.boundary.geoid));
   }, [snapshot]);
+
+  // Shown again after another tab: the containers were display:none, so let MapLibre re-measure.
+  // resize() keeps each map's center and zoom, so the view is the one the user left.
+  useEffect(() => {
+    if (!active) return;
+    for (const v of views.current) v.map.resize();
+  }, [active]);
 
   return (
     <>

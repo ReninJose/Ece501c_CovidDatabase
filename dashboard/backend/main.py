@@ -185,6 +185,9 @@ async def lifespan(_app):
         lo, hi = conn.execute("SELECT MIN(date), MAX(date) FROM covid").fetchone()
         db_fips = {r[0] for r in conn.execute("SELECT state_fips || county_fips FROM counties")}
     STATE["date_min"], STATE["date_max"] = lo, hi
+    with closing(connect()) as conn:
+        STATE["counties"] = [dict(r) for r in conn.execute(sql("counties.sql"), {"population_date": POPULATION_DATE})]
+    STATE["county_fips"] = {c["fips"] for c in STATE["counties"]}
     STATE["points"], STATE["points_report"] = load_points(db_fips)
     STATE["boundaries"], STATE["boundary_geoids"], STATE["boundaries_report"] = load_boundaries(db_fips)
 
@@ -357,3 +360,81 @@ def snapshot(day: str | None = Query(None, alias="date", pattern=r"^\d{4}-\d{2}-
     if not STATE["date_min"] <= day <= STATE["date_max"]:
         raise HTTPException(422, f"Date must be between {STATE['date_min']} and {STATE['date_max']}")
     return build_snapshot(day)
+
+
+# --------------------------------------------------------------------------- county trends
+MAX_TREND_COUNTIES = 8
+TREND_DEFINITION = "(C(t) - C(t-7)) * 100000 / population, t = each Sunday in [start, end]"
+
+
+@app.get("/api/counties")
+def counties():
+    """Every county area in the 50 states + DC (fips, name, state, April 2020 population), for the
+    County Trends selector."""
+    return STATE["counties"]
+
+
+def checked_date(value, name):
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(422, f"{name} is not a calendar date: {value}")
+    if not STATE["date_min"] <= value <= STATE["date_max"]:
+        raise HTTPException(422, f"{name} must be between {STATE['date_min']} and {STATE['date_max']}")
+    return value
+
+
+def week_of(r):
+    """One week's status, net cases and rate. A value is null only when it cannot be computed:
+    a reported 0 stays 0 and a negative revision stays negative."""
+    if not r["has_end"]:
+        status = "no_end_row"
+    elif not r["has_start"]:
+        status = "no_start_row"
+    elif r["end_cases"] is None or r["start_cases"] is None:
+        status = "null_cases"
+    elif r["population"] is None or r["population"] <= 0:
+        status = "no_population"
+    else:
+        status = "reported"
+    net = r["end_cases"] - r["start_cases"] if status in ("reported", "no_population") else None
+    # Same operation order as report/sql/a1_weekly.sql, so the floats match exactly.
+    rate = net * 100000.0 / r["population"] if status == "reported" else None
+    return {"week_end": r["week_end"], "net_cases": net, "rate_per_100k": rate, "status": status}
+
+
+@app.get("/api/trends")
+def trends(
+    fips: list[str] = Query(..., description="Five-digit county FIPS as text; repeat for up to 8 counties"),
+    start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD; defaults to the first date"),
+    end: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD; defaults to the last date"),
+):
+    """Weekly net reported cases per 100,000 (April 2020 population) for each Sunday in [start, end]."""
+    codes = list(dict.fromkeys(fips))  # drop duplicates, keep request order
+    bad = [f for f in codes if not FIPS_RE.match(f)]
+    if bad:
+        raise HTTPException(422, f"FIPS codes must be five digits as text: {', '.join(bad)}")
+    if not 1 <= len(codes) <= MAX_TREND_COUNTIES:
+        raise HTTPException(422, f"Select between 1 and {MAX_TREND_COUNTIES} counties (got {len(codes)})")
+    unknown = [f for f in codes if f not in STATE["county_fips"]]
+    if unknown:
+        raise HTTPException(422, f"Unknown county FIPS (50 states + DC): {', '.join(unknown)}")
+    start = checked_date(start or STATE["date_min"], "start")
+    end = checked_date(end or STATE["date_max"], "end")
+    if start > end:
+        raise HTTPException(422, f"start ({start}) must be on or before end ({end})")
+
+    with closing(connect()) as conn:
+        rows = conn.execute(sql("trends.sql"), {"fips": json.dumps(codes), "start": start, "end": end,
+                                               "population_date": POPULATION_DATE}).fetchall()
+    info = {c["fips"]: c for c in STATE["counties"]}
+    series = {f: {"fips": f, "name": info[f]["name"], "state": info[f]["state"],
+                  "population": info[f]["population"], "weeks": []} for f in codes}
+    for r in rows:
+        series[r["fips"]]["weeks"].append(week_of(r))
+    return {
+        "meta": {"start": start, "end": end, "date_range": [STATE["date_min"], STATE["date_max"]],
+                 "population_date": POPULATION_DATE, "week_end_weekday": "Sunday",
+                 "definition": TREND_DEFINITION, "max_counties": MAX_TREND_COUNTIES},
+        "series": list(series.values()),
+    }

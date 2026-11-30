@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchSnapshot, type Snapshot } from "./api";
 import USMap, { BINS, NO_DATA_FILL, type BasemapState } from "./views/USMap";
 import { buildFrames, useTimeline } from "./useTimeline";
+import { formatRoute, useRoute } from "./route";
+import CountyTrends from "./views/CountyTrends";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
@@ -69,6 +71,19 @@ function Legend() {
 }
 
 export default function App() {
+  const [route, navigate] = useRoute();
+  const onMap = route.tab === "map";
+  // The map is created the first time its tab is shown, then kept mounted (hidden) on other tabs,
+  // so its date, camera and pinned popup are exactly as the user left them.
+  const [mapStarted, setMapStarted] = useState(onMap);
+  // The County Trends tab link returns to the last filters used in this session.
+  const [trendsHref, setTrendsHref] = useState("#/trends");
+  useEffect(() => {
+    if (route.tab === "trends") setTrendsHref(formatRoute(route));
+  }, [route]);
+  useEffect(() => {
+    if (onMap) setMapStarted(true);
+  }, [onMap]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Date picked by hand whose snapshot is still loading; the map keeps showing `snapshot` meanwhile.
@@ -108,10 +123,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!mapStarted) return;
     loadDate();
     return () => manual.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mapStarted]);
 
   const [first, last] = snapshot?.meta.date_range ?? [];
   const frames = useMemo(() => (first && last ? buildFrames(first, last) : null), [first, last]);
@@ -122,6 +138,17 @@ export default function App() {
     timeline.interrupt();
     loadDate(value);
   };
+  // Leaving the map (tab bar, View County Trends, Back button or a link) pauses playback; the pending
+  // frame is dropped, so the date on screen is the one the user returns to.
+  const { phase, interrupt } = timeline;
+  useEffect(() => {
+    if (!onMap && phase === "playing") interrupt();
+  }, [onMap, phase, interrupt]);
+  const viewTrends = (fips: string) => {
+    timeline.interrupt(); // pause before navigating, so no frame lands in between
+    navigate({ tab: "trends", counties: [fips], start: null, end: null });
+  };
+
   const togglePlayback = () => {
     cancelManual();
     setError(null);
@@ -141,10 +168,13 @@ export default function App() {
         <div>
           <h1>COVID-19 by U.S. county</h1>
           <p className="muted">
-            Cumulative reported deaths per 100,000, {meta?.scope ?? "50 states + DC"}. Source: New York Times, U.S. Census Bureau.
+            {onMap
+              ? `Cumulative reported deaths per 100,000, ${meta?.scope ?? "50 states + DC"}.`
+              : "Weekly net reported cases per 100,000 residents, by county."}{" "}
+            Source: New York Times, U.S. Census Bureau.
           </p>
         </div>
-        <div className="header-controls">
+        <div className="header-controls" hidden={!onMap}>
           <label className="date">
             Date
             <input
@@ -161,11 +191,26 @@ export default function App() {
           <span className="sr-only" aria-live="polite">{announce}</span>
         </div>
       </header>
+      <nav className="tabs" aria-label="Views">
+        <a href="#/map" className="tab" aria-current={onMap ? "page" : undefined}>U.S. Map</a>
+        <a href={trendsHref} className="tab" aria-current={!onMap ? "page" : undefined}>County Trends</a>
+      </nav>
 
-      <main className="layout">
+      <div className="views">
+      {route.tab === "trends" && (
+        <main className="trends-main">
+          <CountyTrends route={route} navigate={navigate} active={!onMap} />
+        </main>
+      )}
+      {/* Off-stage rather than display:none: a hidden map would be resized to 0x0, and MapLibre
+          re-constrains the camera at that size, so the zoom would change. Off-stage it keeps its size. */}
+      {mapStarted && (
+      <main className={onMap ? "layout" : "layout offstage"} inert={!onMap} aria-hidden={!onMap || undefined}>
         <div className="map-wrap">
           <USMap
             snapshot={snapshot}
+            active={onMap}
+            onViewTrends={viewTrends}
             onBasemap={setBasemap}
             notices={
               <>
@@ -202,6 +247,8 @@ export default function App() {
           {snapshot && <Coverage s={snapshot} />}
         </aside>
       </main>
+      )}
+      </div>
     </div>
   );
 }

@@ -89,6 +89,11 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
     try {
       const body = await res.json();
       if (typeof body?.detail === "string") detail = body.detail;
+      // FastAPI's own validation errors: [{loc: ["query", "start"], msg: "..."}]
+      else if (Array.isArray(body?.detail) && body.detail[0]?.msg) {
+        const d = body.detail[0];
+        detail = `${Array.isArray(d.loc) ? `${d.loc[d.loc.length - 1]}: ` : ""}${d.msg}`;
+      }
     } catch {
       /* non-JSON error body */
     }
@@ -100,6 +105,72 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
 /** County boundaries (Census 2023, 1:20,000,000), 50 states + DC. Fetched once. */
 export function fetchBoundaries(signal?: AbortSignal): Promise<Boundaries> {
   return getJSON<Boundaries>("/api/boundaries", signal);
+}
+
+export interface Health {
+  status: string;
+  read_only: boolean;
+  date_range: [string, string];
+}
+
+export function fetchHealth(signal?: AbortSignal): Promise<Health> {
+  return getJSON<Health>("/api/health", signal);
+}
+
+/** A county area in the 50 states + DC, for the County Trends selector. */
+export interface CountyOption {
+  fips: string; // five-digit text
+  name: string;
+  state: string; // USPS code
+  population: number | null; // April 2020
+}
+
+export function fetchCounties(signal?: AbortSignal): Promise<CountyOption[]> {
+  return getJSON<CountyOption[]>("/api/counties", signal);
+}
+
+/**
+ * reported: both observations exist, so the rate is computed (0 and negative values included).
+ * no_end_row / no_start_row: no covid row on the Sunday / exactly 7 days earlier.
+ * null_cases: a row exists but cases is NULL. no_population: no April 2020 population.
+ */
+export type WeekStatus = "reported" | "no_end_row" | "no_start_row" | "null_cases" | "no_population";
+
+export interface TrendWeek {
+  week_end: string; // a Sunday, YYYY-MM-DD
+  net_cases: number | null; // C(t) - C(t-7); may be 0 or negative
+  rate_per_100k: number | null; // null = not computable (a gap), never a stand-in for 0
+  status: WeekStatus;
+}
+
+export interface TrendSeries {
+  fips: string;
+  name: string;
+  state: string;
+  population: number | null;
+  weeks: TrendWeek[];
+}
+
+export interface Trends {
+  meta: {
+    start: string;
+    end: string;
+    date_range: [string, string];
+    population_date: string;
+    week_end_weekday: string;
+    definition: string;
+    max_counties: number;
+  };
+  series: TrendSeries[];
+}
+
+/** Omit start or end for the first or last date in the data. */
+export function fetchTrends(fips: string[], start: string | null, end: string | null, signal?: AbortSignal): Promise<Trends> {
+  const q = new URLSearchParams();
+  for (const f of fips) q.append("fips", f);
+  if (start) q.set("start", start);
+  if (end) q.set("end", end);
+  return getJSON<Trends>(`/api/trends?${q}`, signal);
 }
 
 /** Omit `date` to get the last date in the data. */
