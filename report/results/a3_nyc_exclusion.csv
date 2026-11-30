@@ -1,0 +1,6 @@
+county_fips,county_name,population,population_density,max_plotted_density,exceeds_max_plotted,denominator_counties,denominator_population
+061,New York County,1694250,28870.791,7227.891,1,3144,331464948
+047,Kings County,2736119,15227.353,7227.891,1,3144,331464948
+005,Bronx County,1472653,13473.35,7227.891,1,3144,331464948
+081,Queens County,2405425,8542.173,7227.891,1,3144,331464948
+085,Richmond County,495752,3327.581,7227.891,0,3144,331464948

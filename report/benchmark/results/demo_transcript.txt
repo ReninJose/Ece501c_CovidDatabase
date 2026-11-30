@@ -1,0 +1,49 @@
+# demo.sql transcript — 2026-11-29 17:48 MST, SQLite 3.51.0, Apple M1 Pro, single warm runs
+
+== 0. Guard: stop here if this is the original database/covid.db
+guard                
+---------------------
+OK: working on a copy
+
+== 1. Indexes on covid before the change
+name                    
+------------------------
+sqlite_autoindex_covid_1
+
+== 2. Query plan BEFORE
+QUERY PLAN
+|--SCAN covid USING INDEX sqlite_autoindex_covid_1
+`--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+
+== 3. Timing BEFORE (warm-up, then one timed run)
+n_rows  sum_cases  sum_deaths
+------  ---------  ----------
+5475    350481319  6590799   
+n_rows  sum_cases  sum_deaths
+------  ---------  ----------
+5475    350481319  6590799   
+Run Time: real 0.226 user 0.190195 sys 0.034371
+
+== 4. Create the index (timed)
+Run Time: real 2.354 user 1.868884 sys 0.329527
+
+== 5. Query plan AFTER
+QUERY PLAN
+|--SEARCH covid USING INDEX idx_covid_state_date (state_fips=? AND date>? AND date<?)
+`--USE TEMP B-TREE FOR ORDER BY
+
+== 6. Timing AFTER (warm-up, then one timed run; summary must match step 3)
+n_rows  sum_cases  sum_deaths
+------  ---------  ----------
+5475    350481319  6590799   
+n_rows  sum_cases  sum_deaths
+------  ---------  ----------
+5475    350481319  6590799   
+Run Time: real 0.003 user 0.002867 sys 0.000074
+
+== 7. Storage (MB = 1,048,576 bytes) from the dbstat virtual table
+name                      mb   
+------------------------  -----
+covid                     101.8
+idx_covid_state_date      73.4 
+sqlite_autoindex_covid_1  100.0

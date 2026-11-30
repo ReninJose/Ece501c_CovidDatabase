@@ -1,0 +1,309 @@
+{
+  "analysis1": {
+    "peaks": [
+      {
+        "county_name": "Coconino County",
+        "county_fips": "005",
+        "population": 145104,
+        "week_first_day": "2022-01-10",
+        "week_end": "2022-01-16",
+        "net_cases": 3580,
+        "rate_per_100k": 2467.195942220752,
+        "n_weeks": 156,
+        "n_negative_weeks": 2
+      },
+      {
+        "county_name": "Maricopa County",
+        "county_fips": "013",
+        "population": 4425102,
+        "week_first_day": "2022-01-17",
+        "week_end": "2022-01-23",
+        "net_cases": 88345,
+        "rate_per_100k": 1996.4511552502067,
+        "n_weeks": 164,
+        "n_negative_weeks": 0
+      },
+      {
+        "county_name": "Pima County",
+        "county_fips": "019",
+        "population": 1043435,
+        "week_first_day": "2022-01-17",
+        "week_end": "2022-01-23",
+        "net_cases": 18308,
+        "rate_per_100k": 1754.589409019249,
+        "n_weeks": 157,
+        "n_negative_weeks": 2
+      }
+    ],
+    "n_weekly_rows": 477
+  },
+  "analysis2": {
+    "windows": [
+      {
+        "wave": 1,
+        "label": "W1",
+        "t0": "2020-05-24",
+        "t1": "2020-09-13",
+        "duration_days": 112,
+        "counties_eligible": 15,
+        "counties_denominator": 15,
+        "net_cases": 192175,
+        "az_rate_per_100k": 2684.795069840297,
+        "az_avg_weekly_rate": 167.79969186501856,
+        "counties_negative_net": 0
+      },
+      {
+        "wave": 2,
+        "label": "W2",
+        "t0": "2020-09-13",
+        "t1": "2021-03-21",
+        "duration_days": 189,
+        "counties_eligible": 15,
+        "counties_denominator": 15,
+        "net_cases": 627739,
+        "az_rate_per_100k": 8769.874189392367,
+        "az_avg_weekly_rate": 324.81015516268025,
+        "counties_negative_net": 0
+      },
+      {
+        "wave": 3,
+        "label": "W3",
+        "t0": "2021-06-06",
+        "t1": "2021-12-26",
+        "duration_days": 203,
+        "counties_eligible": 15,
+        "counties_denominator": 15,
+        "net_cases": 471231,
+        "az_rate_per_100k": 6583.367584524069,
+        "az_avg_weekly_rate": 227.01267532841618,
+        "counties_negative_net": 0
+      },
+      {
+        "wave": 4,
+        "label": "W4",
+        "t0": "2021-12-26",
+        "t1": "2022-03-06",
+        "duration_days": 70,
+        "counties_eligible": 15,
+        "counties_denominator": 15,
+        "net_cases": 625700,
+        "az_rate_per_100k": 8741.388188885514,
+        "az_avg_weekly_rate": 874.1388188885514,
+        "counties_negative_net": 0
+      }
+    ],
+    "n_eligible_all": 15,
+    "rho_consecutive": {
+      "W1-W2": 0.7107142857142856,
+      "W2-W3": -0.0964285714285714,
+      "W3-W4": -0.09285714285714285
+    },
+    "largest_rank_changes": [
+      [
+        "Yuma",
+        "W3",
+        -13
+      ],
+      [
+        "Santa Cruz",
+        "W4",
+        13
+      ],
+      [
+        "Greenlee",
+        "W3",
+        12
+      ],
+      [
+        "Graham",
+        "W4",
+        -10
+      ]
+    ],
+    "rank1": {
+      "W1": "Yuma",
+      "W2": "Graham",
+      "W3": "Gila",
+      "W4": "Santa Cruz"
+    }
+  },
+  "analysis3": {
+    "coverage": {
+      "denominator": 3144,
+      "eligible": 3124,
+      "jurisdictions_with_eligible": 50
+    },
+    "spearman_rho": 0.07700870447468444,
+    "quintiles": [
+      {
+        "q": 1,
+        "n": 625,
+        "dens_min": 0.014,
+        "dens_max": 4.475,
+        "median": 9452.090366138666,
+        "p25": 7745.358090185677,
+        "p75": 11461.31805157593
+      },
+      {
+        "q": 2,
+        "n": 625,
+        "dens_min": 4.505,
+        "dens_max": 11.983,
+        "median": 10238.887568338483,
+        "p25": 8740.552271196588,
+        "p75": 11666.491651790402
+      },
+      {
+        "q": 3,
+        "n": 625,
+        "dens_min": 11.985,
+        "dens_max": 24.086,
+        "median": 10825.813345998575,
+        "p25": 9438.322076075365,
+        "p75": 12193.028949294567
+      },
+      {
+        "q": 4,
+        "n": 625,
+        "dens_min": 24.092,
+        "dens_max": 63.012,
+        "median": 10898.391704701959,
+        "p25": 9542.477522946549,
+        "p75": 12259.93844019595
+      },
+      {
+        "q": 5,
+        "n": 624,
+        "dens_min": 63.3,
+        "dens_max": 7227.891,
+        "median": 10039.933827000736,
+        "p25": 8706.17362683564,
+        "p75": 11276.424201259855
+      }
+    ],
+    "nyc_exclusion": {
+      "population": 8804199,
+      "denominator_population": 331464948,
+      "denominator_counties": 3144,
+      "share_pct": 2.6561478229064512,
+      "max_plotted_density": 7227.891,
+      "boroughs_above_max": 4
+    },
+    "outliers": [
+      {
+        "state_name": "HI",
+        "county_name": "Kalawao County",
+        "population": 80,
+        "population_density": 2.576,
+        "net_cases": 0,
+        "rate_per_100k": 0.0
+      },
+      {
+        "state_name": "AK",
+        "county_name": "Northwest Arctic Borough",
+        "population": 7796,
+        "population_density": 0.084,
+        "net_cases": 1983,
+        "rate_per_100k": 25436.1210877373
+      },
+      {
+        "state_name": "TX",
+        "county_name": "Dimmit County",
+        "population": 8613,
+        "population_density": 2.502,
+        "net_cases": 3219,
+        "rate_per_100k": 37373.73737373737
+      },
+      {
+        "state_name": "GA",
+        "county_name": "Chattahoochee County",
+        "population": 9566,
+        "population_density": 14.849,
+        "net_cases": 4067,
+        "rate_per_100k": 42515.157850721305
+      }
+    ],
+    "negative_net": 0,
+    "median_rate_all": 10355.618483057362,
+    "counties_pop_lt_10k": 727,
+    "top1pct_n": 31,
+    "top1pct_pop_lt_10k": 12,
+    "arizona": [
+      {
+        "county_name": "Apache County",
+        "population_density": 2.276,
+        "rate_per_100k": 13020.62823736104
+      },
+      {
+        "county_name": "Cochise County",
+        "population_density": 7.8,
+        "rate_per_100k": 9811.471162660928
+      },
+      {
+        "county_name": "Coconino County",
+        "population_density": 3.009,
+        "rate_per_100k": 11030.019847833279
+      },
+      {
+        "county_name": "Gila County",
+        "population_density": 4.323,
+        "rate_per_100k": 14144.656567363105
+      },
+      {
+        "county_name": "Graham County",
+        "population_density": 3.22,
+        "rate_per_100k": 14794.63428556602
+      },
+      {
+        "county_name": "Greenlee County",
+        "population_density": 2.003,
+        "rate_per_100k": 11043.714704036813
+      },
+      {
+        "county_name": "La Paz County",
+        "population_density": 1.421,
+        "rate_per_100k": 12909.464523147588
+      },
+      {
+        "county_name": "Maricopa County",
+        "population_density": 185.67,
+        "rate_per_100k": 11996.311045485505
+      },
+      {
+        "county_name": "Mohave County",
+        "population_density": 6.177,
+        "rate_per_100k": 12132.166769819389
+      },
+      {
+        "county_name": "Navajo County",
+        "population_density": 4.141,
+        "rate_per_100k": 14277.414397361172
+      },
+      {
+        "county_name": "Pima County",
+        "population_density": 43.844,
+        "rate_per_100k": 9626.857446798314
+      },
+      {
+        "county_name": "Pinal County",
+        "population_density": 30.648,
+        "rate_per_100k": 14097.652582159624
+      },
+      {
+        "county_name": "Santa Cruz County",
+        "population_density": 14.887,
+        "rate_per_100k": 9081.564152051691
+      },
+      {
+        "county_name": "Yavapai County",
+        "population_density": 11.228,
+        "rate_per_100k": 10347.572075695356
+      },
+      {
+        "county_name": "Yuma County",
+        "population_density": 14.355,
+        "rate_per_100k": 8120.408581379694
+      }
+    ]
+  }
+}
