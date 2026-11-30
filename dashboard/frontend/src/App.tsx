@@ -1,67 +1,40 @@
 import { useEffect, useState } from "react";
-import { fetchSnapshot, type CountyRef, type Snapshot } from "./api";
-import USMap, { BINS, NO_DATA_STROKE, type BasemapState } from "./views/USMap";
+import { fetchSnapshot, type Snapshot } from "./api";
+import USMap, { BINS, NO_DATA_FILL, type BasemapState } from "./views/USMap";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
-function FipsList({ items }: { items: CountyRef[] }) {
-  if (items.length === 0) return <p className="muted">None</p>;
-  return (
-    <ul className="fips-list">
-      {items.map((c) => (
-        <li key={c.fips}>
-          <code>{c.fips}</code> {c.name}, {c.state}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function Coverage({ s }: { s: Snapshot }) {
   const sc = s.meta.snapshot_coverage;
-  const mc = s.meta.map_coverage;
   return (
     <section className="panel" aria-labelledby="cov-h">
-      <h2 id="cov-h">Coverage on {s.meta.date}</h2>
-
-      <h3>Snapshot coverage</h3>
-      <p className="stat">
-        <strong>{n(sc.with_row)}</strong> of {n(sc.county_areas)} county areas have a database row
-      </p>
-      <details>
-        <summary>
-          {sc.without_row} unmatched database FIPS {sc.without_row === 1 ? "code" : "codes"}: no row on this date
-        </summary>
-        <FipsList items={sc.without_row_fips} />
-      </details>
-
-      <h3>Map coverage</h3>
-      {mc.verified ? (
-        <>
-          <p className="stat">
-            <strong>{n(mc.joined!)}</strong> of {n(mc.snapshot_areas)} snapshot areas join to a valid point by five-digit FIPS
-          </p>
-          <details>
-            <summary>
-              {mc.snapshot_fips_without_point!.length} unmatched database FIPS{" "}
-              {mc.snapshot_fips_without_point!.length === 1 ? "code" : "codes"}: no valid point
-            </summary>
-            <FipsList items={mc.snapshot_fips_without_point!} />
-          </details>
-          <p className="muted small">
-            Point file: {n(mc.points_total!)} points; {mc.duplicate_geoid!.length} duplicate GEOIDs,{" "}
-            {mc.invalid_geoid!.length} invalid GEOIDs, {mc.invalid_coordinates!.length} invalid coordinates,{" "}
-            {mc.points_without_db_county!.length} unmatched point GEOIDs (no database FIPS),{" "}
-            {mc.points_outside_scope} outside scope (Puerto Rico).
-          </p>
-        </>
-      ) : (
-        <p className="warn">
-          Map coverage unverified: {mc.reason}. Unmatched database FIPS codes cannot be listed until the point file loads.
+      <h2 id="cov-h">Data coverage</h2>
+      <div className="coverage-summary">
+        <p className="stat">
+          <strong>{n(sc.with_row)} of {n(sc.county_areas)}</strong> county areas have COVID-19 data for this date.
         </p>
+        <p className="muted small">Showing data for <time dateTime={s.meta.date}>{s.meta.date}</time></p>
+      </div>
+      {sc.without_row > 0 && (
+        <details>
+          <summary>Which areas are missing data?</summary>
+          <ul className="fips-list">
+            {sc.without_row_fips.map((county) => (
+              <li key={county.fips}>{county.name}, {county.state}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );
+}
+
+/** Counties that have reported data but no boundary to draw it on (only known once boundaries load). */
+function unplottedWithData(s: Snapshot): number {
+  const missing = s.meta.boundary_coverage.snapshot_fips_without_boundary;
+  if (!missing?.length) return 0;
+  const reported = new Set(s.features.filter((f) => f.properties.status === "reported").map((f) => f.properties.fips));
+  return missing.filter((c) => reported.has(c.fips)).length;
 }
 
 function Legend() {
@@ -72,20 +45,16 @@ function Legend() {
         {BINS.map((b) => (
           <li key={b.min}>
             <span className="swatch" style={{ background: b.color }} />
-            {b.max === null ? `${b.min}+` : `${b.min}–${b.max}`}
+            {b.max === null ? `${b.min}+` : `${b.min}–<${b.max}`}
           </li>
         ))}
         <li>
-          <span className="swatch ring" style={{ borderColor: NO_DATA_STROKE }} />
+          <span className="swatch" style={{ background: NO_DATA_FILL }} />
           No data (not zero)
-        </li>
-        <li>
-          <span className="swatch cluster-swatch" aria-hidden="true">12</span>
-          Group of counties (count only); click to zoom in
         </li>
       </ul>
       <p className="muted small">
-        Cumulative reported deaths ÷ April 2020 population × 100,000. A reported 0 is a filled circle in the first bin.
+        Cumulative reported deaths ÷ April 2020 population × 100,000. A reported 0 uses the lightest gold.
       </p>
     </section>
   );
@@ -103,7 +72,9 @@ export default function App() {
     setLoading(true);
     setError(null);
     fetchSnapshot(date, ctrl.signal)
-      .then(setSnapshot)
+      .then((data) => {
+        if (!ctrl.signal.aborted) setSnapshot(data);
+      })
       .catch((e: unknown) => {
         if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
       })
@@ -114,6 +85,7 @@ export default function App() {
   }, [date]);
 
   const meta = snapshot?.meta;
+  const unplotted = snapshot ? unplottedWithData(snapshot) : 0;
 
   return (
     <div className="app">
@@ -138,17 +110,29 @@ export default function App() {
 
       <main className="layout">
         <div className="map-wrap">
-          <USMap snapshot={snapshot} onBasemap={setBasemap} />
-          {loading && <div className="overlay">Loading…</div>}
-          {error && (
-            <div className="overlay error" role="alert">
-              Could not load the snapshot ({error}).
-              {!/^\d{3}:/.test(error) && " Is the API running on port 8000?"}
-            </div>
-          )}
-          {basemap === "fallback" && (
-            <div className="badge">Basemap unavailable (offline?). County points are still shown.</div>
-          )}
+          <USMap
+            snapshot={snapshot}
+            onBasemap={setBasemap}
+            notices={
+              <>
+                {loading && <p className="map-notice" role="status">Loading…</p>}
+                {error && (
+                  <p className="map-notice warn" role="alert">
+                    Could not load the snapshot ({error}).
+                    {!/^\d{3}:/.test(error) && " Is the API running on port 8000?"}
+                  </p>
+                )}
+                {unplotted > 0 && (
+                  <p className="map-notice warn">
+                    {n(unplotted)} {unplotted === 1 ? "county with data has" : "counties with data have"} no map boundary and {unplotted === 1 ? "is" : "are"} not shown.
+                  </p>
+                )}
+                {basemap === "fallback" && (
+                  <p className="map-notice warn">Basemap unavailable (offline?). County data is still shown.</p>
+                )}
+              </>
+            }
+          />
         </div>
         <aside className="side">
           <Legend />

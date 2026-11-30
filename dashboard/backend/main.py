@@ -17,13 +17,15 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
+from starlette.middleware.gzip import GZipMiddleware
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "database" / "covid.db"
 BACKEND = Path(__file__).resolve().parent
 SQL_DIR = BACKEND / "sql"
 POINTS_PATH = BACKEND / "data" / "county_points.geojson"
+BOUNDARIES_PATH = BACKEND / "data" / "county_boundaries.geojson"
 
 POPULATION_DATE = "2020-04-01"
 SCOPE = "50 states + DC"
@@ -103,6 +105,76 @@ def load_points(db_fips):
     return points, report
 
 
+# --------------------------------------------------------------------------- boundaries
+def valid_ring(ring):
+    """Closed ring of at least 4 finite [lon, lat] pairs. Longitudes down to -360 are allowed because
+    the build script shifts Alaska's Aleutian Islands west of -180 to keep Alaska continuous."""
+    if not isinstance(ring, list) or len(ring) < 4 or ring[0] != ring[-1]:
+        return False
+    for pt in ring:
+        if not (isinstance(pt, list) and len(pt) == 2
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in pt)):
+            return False
+        if not (-360 <= pt[0] <= 180 and -90 <= pt[1] <= 90):
+            return False
+    return True
+
+
+def valid_polygon_geometry(geometry):
+    if not isinstance(geometry, dict):
+        return False
+    coords = geometry.get("coordinates")
+    if geometry.get("type") == "Polygon":
+        polygons = [coords]
+    elif geometry.get("type") == "MultiPolygon":
+        polygons = coords
+    else:
+        return False
+    return (isinstance(polygons, list) and len(polygons) > 0
+            and all(isinstance(p, list) and len(p) > 0 and all(valid_ring(r) for r in p) for p in polygons))
+
+
+def load_boundaries(db_fips):
+    """Validate the county boundary file. Returns the GeoJSON to serve (valid, unambiguous features only),
+    the set of usable GEOIDs, and a report of every problem."""
+    report = {"file": str(BOUNDARIES_PATH.relative_to(ROOT)), "loaded": False, "reason": None, "source": None,
+              "boundaries_total": 0, "invalid_geoid": [], "invalid_geometry": [], "duplicate_geoid": [],
+              "boundaries_without_db_county": []}
+    if not BOUNDARIES_PATH.exists():
+        report["reason"] = "boundary file not found"
+        return None, set(), report
+    try:
+        collection = json.loads(BOUNDARIES_PATH.read_text())
+        features = collection["features"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        report["reason"] = f"boundary file unreadable: {e}"
+        return None, set(), report
+
+    report["loaded"] = True
+    report["source"] = collection.get("source")
+    report["boundaries_total"] = len(features)
+    seen = {}
+    for f in features:
+        geoid = (f.get("properties") or {}).get("geoid")
+        if not isinstance(geoid, str) or not FIPS_RE.match(geoid):
+            report["invalid_geoid"].append(repr(geoid))
+        elif not valid_polygon_geometry(f.get("geometry")):
+            report["invalid_geometry"].append(geoid)
+        else:
+            seen.setdefault(geoid, []).append(f)
+    usable = []
+    for geoid, fs in seen.items():
+        if len(fs) > 1:  # ambiguous: do not guess which shape is right
+            report["duplicate_geoid"].append(geoid)
+        else:
+            usable.append(fs[0])
+    geoids = {f["properties"]["geoid"] for f in usable}
+    report["boundaries_without_db_county"] = sorted(g for g in geoids if g not in db_fips)
+    body = json.dumps({"type": "FeatureCollection", "source": report["source"], "features": usable},
+                      separators=(",", ":")).encode()
+    return body, geoids, report
+
+
 # --------------------------------------------------------------------------- startup
 STATE = {}
 
@@ -114,6 +186,7 @@ async def lifespan(_app):
         db_fips = {r[0] for r in conn.execute("SELECT state_fips || county_fips FROM counties")}
     STATE["date_min"], STATE["date_max"] = lo, hi
     STATE["points"], STATE["points_report"] = load_points(db_fips)
+    STATE["boundaries"], STATE["boundary_geoids"], STATE["boundaries_report"] = load_boundaries(db_fips)
 
     meta = build_snapshot(hi)["meta"]
     s, m = meta["snapshot_coverage"], meta["map_coverage"]
@@ -129,11 +202,23 @@ async def lifespan(_app):
                  len(m["invalid_geoid"]), len(m["invalid_coordinates"]))
     else:
         log.warning("Map coverage unverified (%s): unmatched database FIPS codes cannot be listed", m["reason"])
+    b = meta["boundary_coverage"]
+    if b["verified"]:
+        log.info("Boundary coverage: %d of %d snapshot areas join to a county boundary; "
+                 "unmatched snapshot FIPS (uncoloured): %s; boundaries without a snapshot county (uncoloured): %s; "
+                 "boundaries with no COVID row (gray): %s; duplicate GEOIDs: %d; invalid GEOIDs: %d; invalid geometry: %d",
+                 b["joined"], b["snapshot_areas"], codes(b["snapshot_fips_without_boundary"]),
+                 " ".join(b["boundaries_without_snapshot_county"]) or "none",
+                 " ".join(b["missing_data_fips"]) or "none", len(b["duplicate_geoid"]),
+                 len(b["invalid_geoid"]), len(b["invalid_geometry"]))
+    else:
+        log.warning("Boundary coverage unverified (%s): the map cannot colour counties", b["reason"])
     yield
     STATE.clear()
 
 
 app = FastAPI(title="COVID dashboard API (read-only)", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # county boundaries: ~1.5 MB -> ~0.3 MB
 
 
 # --------------------------------------------------------------------------- snapshot
@@ -165,13 +250,13 @@ def build_snapshot(day):
             no_row.append({"fips": r["fips"], "name": r["name"], "state": r["state"],
                            "reason": NO_ROW_REASONS.get(r["fips"][:2], "no covid row on this date")})
         coords = points.get(r["fips"])
-        if coords is None:
-            if status != "no_row":
-                without_point.append({"fips": r["fips"], "name": r["name"], "state": r["state"]})
-            continue
+        if coords is None and status != "no_row":
+            without_point.append({"fips": r["fips"], "name": r["name"], "state": r["state"]})
+        # Every in-scope county gets a feature, so the choropleth can join on properties alone.
+        # geometry is null when the county has no valid point.
         features.append({
             "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": coords},
+            "geometry": {"type": "Point", "coordinates": coords} if coords is not None else None,
             "properties": {"fips": r["fips"], "name": r["name"], "state": r["state"], "status": status,
                            "cases": r["cases"], "deaths": r["deaths"], "population": r["population"],
                            "deaths_per_100k": deaths_per_100k(r)},
@@ -198,6 +283,32 @@ def build_snapshot(day):
                         "invalid_coordinates": None, "duplicate_geoid": None, "points_total": None,
                         "points_outside_scope": None, "points_without_db_county": None}
 
+    br, bgeoids = STATE["boundaries_report"], STATE["boundary_geoids"]
+    if br["loaded"]:
+        no_row_fips = {c["fips"] for c in no_row}
+        boundary_coverage = {
+            "verified": True, "reason": None, "source": br["source"],
+            "snapshot_areas": snapshot_areas,
+            "joined": sum(1 for r in rows if r["fips"] in bgeoids and r["fips"] not in no_row_fips),
+            # Uncoloured on the map: no join between a snapshot county and a boundary.
+            "snapshot_fips_without_boundary": [{"fips": r["fips"], "name": r["name"], "state": r["state"]}
+                                               for r in rows if r["fips"] not in bgeoids],
+            "boundaries_without_snapshot_county": sorted(g for g in bgeoids if g not in in_scope),
+            # Gray on the map: joined to a boundary, but no COVID row or a NULL value on this date.
+            "missing_data_fips": sorted(f["properties"]["fips"] for f in features
+                                        if f["properties"]["deaths_per_100k"] is None and f["properties"]["fips"] in bgeoids),
+            "boundaries_total": br["boundaries_total"],
+            "duplicate_geoid": br["duplicate_geoid"],
+            "invalid_geoid": br["invalid_geoid"],
+            "invalid_geometry": br["invalid_geometry"],
+        }
+    else:
+        boundary_coverage = {"verified": False, "reason": br["reason"], "source": None,
+                             "snapshot_areas": snapshot_areas, "joined": None,
+                             "snapshot_fips_without_boundary": None, "boundaries_without_snapshot_county": None,
+                             "missing_data_fips": None, "boundaries_total": None, "duplicate_geoid": None,
+                             "invalid_geoid": None, "invalid_geometry": None}
+
     return {
         "type": "FeatureCollection",
         "meta": {
@@ -208,9 +319,11 @@ def build_snapshot(day):
             "snapshot_coverage": {"county_areas": len(rows), "with_row": snapshot_areas,
                                   "without_row": len(no_row), "without_row_fips": no_row},
             "map_coverage": map_coverage,
+            "boundary_coverage": boundary_coverage,
             "sources": {"covid": "New York Times us-counties (cumulative)",
                         "population": f"Census PEP vintage 2023, {POPULATION_DATE}",
-                        "points": "Census 2023 Gazetteer, county internal points"},
+                        "points": "Census 2023 Gazetteer, county internal points",
+                        "boundaries": "Census 2023 cartographic boundary file, counties, 1:20,000,000"},
         },
         "features": features,
     }
@@ -219,7 +332,17 @@ def build_snapshot(day):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "read_only": True, "date_range": [STATE["date_min"], STATE["date_max"]],
-            "points_loaded": STATE["points_report"]["loaded"]}
+            "points_loaded": STATE["points_report"]["loaded"],
+            "boundaries_loaded": STATE["boundaries_report"]["loaded"]}
+
+
+@app.get("/api/boundaries")
+def boundaries():
+    """County boundaries (50 states + DC), validated at startup. Join to /api/snapshot by `geoid` = `fips`."""
+    if STATE["boundaries"] is None:
+        raise HTTPException(503, f"County boundaries unavailable: {STATE['boundaries_report']['reason']}")
+    return Response(STATE["boundaries"], media_type="application/geo+json",
+                     headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/api/snapshot")

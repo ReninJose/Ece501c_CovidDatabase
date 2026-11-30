@@ -1,7 +1,8 @@
 # COVID dashboard
 
-A read-only dashboard for `database/covid.db`. This milestone has one view: a US map of cumulative
-reported COVID-19 deaths per 100,000 for each county area in the 50 states and DC, on one date.
+A read-only dashboard for `database/covid.db`. This milestone has one view: a county choropleth of
+cumulative reported COVID-19 deaths per 100,000 for each county area in the 50 states and DC, on one date,
+with Alaska and Hawaii insets.
 
 - `backend/`: FastAPI API. It opens the database with `mode=ro` and `PRAGMA query_only=ON`, so it cannot write to it.
 - `frontend/`: React + TypeScript + Vite, with MapLibre GL JS for the map.
@@ -24,7 +25,7 @@ source .venv/bin/activate
 uvicorn dashboard.backend.main:app --port 8000
 ```
 
-On startup it logs snapshot coverage and map coverage for the last date in the data.
+On startup it logs snapshot, point and boundary coverage for the last date in the data.
 
 Frontend:
 
@@ -44,7 +45,7 @@ Other scripts: `npm run typecheck` and `npm run build` (writes `dist/`).
 
 `date` is optional and defaults to the last date in the data (2023-03-23). A malformed date, or one outside the data range (2020-01-21 to 2023-03-23), returns 422.
 
-The response is a GeoJSON `FeatureCollection` with one point per county area that has a valid point, plus `meta`:
+The response is a GeoJSON `FeatureCollection` with one feature per county area in scope (3,144), plus `meta`. A feature's `geometry` is its point, or `null` if it has no valid point. The map joins these features to `/api/boundaries` by `properties.fips`.
 
 ```json
 {
@@ -60,6 +61,11 @@ The response is a GeoJSON `FeatureCollection` with one point per county area tha
                      "snapshot_fips_without_point": [], "invalid_geoid": [], "invalid_coordinates": [],
                      "duplicate_geoid": [], "points_total": 3222, "points_outside_scope": 78,
                      "points_without_db_county": []},
+    "boundary_coverage": {"verified": true, "reason": null, "source": {"...": "..."},
+                          "snapshot_areas": 3124, "joined": 3124,
+                          "snapshot_fips_without_boundary": [], "boundaries_without_snapshot_county": [],
+                          "missing_data_fips": ["02060", "...", "36085"], "boundaries_total": 3144,
+                          "duplicate_geoid": [], "invalid_geoid": [], "invalid_geometry": []},
     "sources": {"...": "..."}
   },
   "features": [
@@ -71,9 +77,13 @@ The response is a GeoJSON `FeatureCollection` with one point per county area tha
 }
 ```
 
+### `GET /api/boundaries`
+
+County boundaries for the 50 states and DC, as GeoJSON (`application/geo+json`, gzip-compressed, about 0.3 MB). Each feature has `properties.geoid` (five-digit text), `name` and `usps`. The file is validated at startup; features with an invalid GEOID or geometry, or a duplicate GEOID, are left out and reported in `boundary_coverage`. Returns 503 if the boundary file is missing or unreadable.
+
 ### `GET /api/health`
 
-Returns the data's date range and whether the point file loaded.
+Returns the data's date range and whether the point and boundary files loaded.
 
 ## Definitions
 
@@ -83,19 +93,32 @@ Returns the data's date range and whether the point file loaded.
   - `no_row`: there is no `covid` row for that date.
   - `null_value`: a row exists but `cases` or `deaths` is NULL.
 
-  Missing values are JSON `null`. The map draws them as hollow gray rings. A reported 0 is a filled circle in the first colour bin.
+  Missing values are JSON `null`. The map fills those counties neutral gray. A reported 0 is filled with the lightest gold.
 - **Snapshot coverage** counts county areas in the 50 states and DC that have a `covid` row on the date.
 - **Map coverage** counts those snapshot areas that also join, by five-digit FIPS, to a point with a valid GEOID (exactly five digits, stored as text) and valid coordinates.
   - The API also reports, from the point file: duplicate GEOIDs (dropped rather than guessed), invalid GEOIDs or coordinates, points with no database county, and points outside the scope (Puerto Rico).
   - If the point file is missing or unreadable, `verified` is `false` and the counts are `null`.
+- **Boundary coverage** counts snapshot areas that join, by five-digit FIPS text, to a valid county boundary. The map colours a county by this join:
+  - joined, with a value: the colour of its range;
+  - joined, but no row or a NULL value on the date (`missing_data_fips`): neutral gray;
+  - not joined (`snapshot_fips_without_boundary`, `boundaries_without_snapshot_county`): no fill.
 
-FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read as a string from the point file. They are never converted to numbers, so leading zeros are kept (`01001`).
+FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read as a string from the point and boundary files. They are never converted to numbers, so leading zeros are kept (`01001`).
 
 ## Using the map
 
-- **Hover** (mouse) over a county to show its details.
-- **Click or tap** a county to pin its details. A pinned popup stays open until you close it (×), press Escape, or click or tap empty map. If you change the date, it shows the new date's values.
-- **Clusters:** at zoom 5 and below, nearby county points are grouped into gray circles that show only how many counties they hold, not a rate. Click or tap a cluster to zoom to level 6. Points are never clustered above zoom 5, so at level 6 each county in the cluster is its own point, with its colour or no-data ring, tooltip and pinning.
+- **Colours:** deaths per 100,000, with the same five ranges on every date. Ranges include the lower bound and exclude the upper bound.
+
+  | Range | 0–<250 | 250–<400 | 400–<550 | 550–<700 | 700+ | No data |
+  |---|---|---|---|---|---|---|
+  | Fill | `#f1d277` | `#eca94f` | `#de7337` | `#bd3a2b` | `#86141e` | `#a6a6a6` |
+
+  A reported 0 uses the lightest gold. Gray means no data, never zero.
+- **Hover** (mouse) over a county to outline it and show its details.
+- **Click or tap** a county to pin its details and outline it in black. The pin stays until you close it (×), press Escape, or click or tap empty map.
+- **Changing the date** recolours the counties and updates the pinned details. The map does not move.
+- **Zoom and pan** the main map; **Reset map view** returns all three maps to their starting view.
+- **Alaska and Hawaii insets** (lower left) are fixed views. Hover, click and tap work in them as on the main map. Alaska and Hawaii are also on the main map if you pan there.
 
 ## Data sources
 
@@ -108,10 +131,15 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
   ```
 
   The file records the source URL and the SHA-256 of the source text in its `source` member.
+- **County boundaries** (`backend/data/county_boundaries.geojson`): U.S. Census Bureau, Cartographic Boundary Files, Counties, **2023**, **1:20,000,000** (`cb_2023_us_county_20m`, KML edition), from `https://www2.census.gov/geo/tiger/GENZ2023/kml/cb_2023_us_county_20m.zip` (ZIP SHA-256 `2d98e37f493599c29f0626afef4b1a2cd41b0649f9a330bb5c7dd90320a14394`). It is the same vintage as the database's county list, so Connecticut's nine planning regions (`09110`–`09190`) are present. The build keeps the 50 states and DC (3,144 counties) and drops Puerto Rico. It keeps GEOID as text and rounds coordinates to 4 decimals. It also shifts the Aleutians' positive longitudes by −360 so Alaska is drawn as one shape. To rebuild it:
+
+  ```bash
+  python dashboard/backend/build_county_boundaries.py   # downloads from www2.census.gov
+  ```
 
 ## Basemap
 
-The basemap is OpenFreeMap "Positron" (`https://tiles.openfreemap.org/styles/positron`), built from OpenStreetMap data. It is free and needs no API key, but it **needs internet access**. Without it, the map falls back to a plain background with a notice, and every county point still renders. The API and all the data are local.
+The basemap is OpenFreeMap "Positron" (`https://tiles.openfreemap.org/styles/positron`), built from OpenStreetMap data. It is free and needs no API key, but it **needs internet access**. Without it, the map falls back to a plain background with a notice, and every county fill still renders. The insets never use the basemap. County fills sit under the basemap's state borders and place labels. The API and all the data are local.
 
 ## Coverage on 2023-03-23 (verified)
 
@@ -125,10 +153,12 @@ The basemap is OpenFreeMap "Positron" (`https://tiles.openfreemap.org/styles/pos
 | Unmatched point GEOIDs: no database FIPS code | 0 |
 | Duplicate GEOIDs, invalid GEOIDs, invalid coordinates | 0, 0, 0 |
 
-The 20 database FIPS codes with no row never appear in the NYT data. They do have points, so the map draws them as hollow rings:
+Boundary coverage on the same date: **3,124 of 3,124** snapshot areas join to a county boundary. No snapshot FIPS lacks a boundary, and no boundary lacks a database county (so nothing is left uncoloured). There are no duplicate or invalid GEOIDs and no invalid geometry.
+
+The 20 database FIPS codes with no row never appear in the NYT data. They do have boundaries, so the map fills them gray:
 
 - Alaska: `02060 02063 02066 02105 02164 02282`
 - Connecticut planning regions: `09110`–`09190`
 - New York City boroughs: `36005 36047 36061 36081 36085`
 
-Aleutians West (`02016`) has a valid longitude of +179.62, west of the antimeridian, so it is drawn at the far edge of the map.
+Aleutians West (`02016`) has a point at longitude +179.62, west of the antimeridian. In the boundary file its longitudes east of 180° are shifted by −360, so it spans −187.5 to −166.1 and sits next to the rest of Alaska.

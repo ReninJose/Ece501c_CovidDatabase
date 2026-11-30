@@ -1,77 +1,70 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AttributionControl,
   Map as MapLibreMap,
-  Marker,
   NavigationControl,
   Popup,
   setWorkerUrl,
   type ExpressionSpecification,
-  type GeoJSONSource,
+  type LngLat,
   type MapMouseEvent,
   type StyleSpecification,
 } from "maplibre-gl";
 // MapLibre finds its worker relative to its own module URL, which breaks once Vite bundles it.
 // Importing the worker with ?url makes Vite serve it in dev and emit it as an asset in the build.
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import type { CountyProperties, Snapshot, SnapshotStatus } from "../api";
+import { fetchBoundaries, type Boundaries, type BoundaryProperties, type CountyProperties, type SnapshotStatus } from "../api";
+import type { Snapshot } from "../api";
 
 setWorkerUrl(workerUrl);
 
-// Basemap: OpenFreeMap "Positron" (free, no API key, OpenStreetMap data). Needs internet access.
-// If it cannot be loaded, the map falls back to a plain background; the county points still render.
+// Basemap: OpenFreeMap "Positron" (muted, free, no API key, OpenStreetMap data). Needs internet access.
+// If it cannot be loaded, the map falls back to a plain background; the county fills still render,
+// because the boundaries and values come from the local API.
 const BASEMAP_URL = "https://tiles.openfreemap.org/styles/positron";
-const FALLBACK_STYLE: StyleSpecification = {
+const LAND = "#f2f2ef";
+const plainStyle = (color: string): StyleSpecification => ({
   version: 8,
   sources: {},
-  layers: [{ id: "background", type: "background", paint: { "background-color": "#f2f2ef" } }],
-};
+  layers: [{ id: "background", type: "background", paint: { "background-color": color } }],
+});
 
-// Deaths per 100,000 (April 2020 population). Ordinal blue ramp, validated with the dataviz
-// skill's validate_palette.js --ordinal (light end clears 2:1 on the light surface).
+// Deaths per 100,000 (April 2020 population). Fixed thresholds for every date, pale gold to deep red.
+// A reported 0 falls in the first (lightest) bin.
 export const BINS: { min: number; max: number | null; color: string }[] = [
-  { min: 0, max: 250, color: "#84b9f3" },
-  { min: 250, max: 400, color: "#519ced" },
-  { min: 400, max: 550, color: "#257de0" },
-  { min: 550, max: 700, color: "#1b64be" },
-  { min: 700, max: null, color: "#0e3d7e" },
+  { min: 0, max: 250, color: "#f1d277" },
+  { min: 250, max: 400, color: "#eca94f" },
+  { min: 400, max: 550, color: "#de7337" },
+  { min: 550, max: 700, color: "#bd3a2b" },
+  { min: 700, max: null, color: "#86141e" },
 ];
-export const NO_DATA_STROKE = "#7a7a7a";
+export const NO_DATA_FILL = "#a6a6a6";
 
-const colorExpr: ExpressionSpecification = [
-  "step",
-  ["get", "deaths_per_100k"],
-  BINS[0].color,
-  ...BINS.slice(1).flatMap((b) => [b.min, b.color]),
+// Each county's value lives in feature state, keyed by its five-digit GEOID (promoteId), so a date
+// change only rewrites states: no geometry reload, no camera move.
+//   rate = number >= 0  reported value          -> bin colour
+//   rate = -1           county joined, no data  -> neutral gray
+//   rate unset / null   boundary not joined     -> no fill (uncoloured)
+const RATE: ExpressionSpecification = ["feature-state", "rate"];
+const FILL: ExpressionSpecification = [
+  "case",
+  ["!=", ["typeof", RATE], "number"],
+  "rgba(0,0,0,0)",
+  ["<", ["to-number", RATE], 0],
+  NO_DATA_FILL,
+  ["step", ["to-number", RATE], BINS[0].color, ...BINS.slice(1).flatMap((b) => [b.min, b.color])],
 ] as ExpressionSpecification;
+const whenState = (key: string, on: number): ExpressionSpecification => ["case", ["boolean", ["feature-state", key], false], on, 0];
 
-const radiusExpr: ExpressionSpecification = ["interpolate", ["linear"], ["zoom"], 2, 2.5, 4, 4, 7, 8];
+const SOURCE = "counties";
+const L = { fill: "county-fill", line: "county-line", hover: "county-hover", halo: "county-selected-halo", selected: "county-selected" };
 
-const CONUS: [[number, number], [number, number]] = [[-125, 24], [-66.5, 49.5]];
-
-// Count-only clustering when zoomed out. Clusters show how many county points they hold, never a
-// rate. Above CLUSTER_MAX_ZOOM every county is its own point, so clicking a cluster zooms to
-// CLUSTER_MAX_ZOOM + 1, where all of its counties are guaranteed to be separate points.
-const CLUSTER_MAX_ZOOM = 5;
-const CLUSTER_RADIUS = 25;
-const SEPARATE_ZOOM = CLUSTER_MAX_ZOOM + 1;
-const IS_POINT: ExpressionSpecification = ["!", ["has", "point_count"]];
-
-function clusterButton(count: number, onClick: () => void): HTMLButtonElement {
-  const el = document.createElement("button");
-  el.type = "button";
-  el.className = "cluster";
-  const size = Math.round(Math.min(46, 20 + Math.sqrt(count) * 2.2));
-  el.style.width = el.style.height = `${size}px`;
-  el.textContent = count.toLocaleString("en-US");
-  el.setAttribute("aria-label", `${count} counties. Zoom in to see them.`);
-  el.title = `${count} counties. Click to zoom in.`;
-  el.addEventListener("click", (ev) => {
-    ev.stopPropagation(); // not a map click: do not unpin or pick a county underneath
-    onClick();
-  });
-  return el;
-}
+type Bounds = [[number, number], [number, number]];
+const CONUS: Bounds = [[-125, 24], [-66.5, 49.5]];
+// Alaska longitudes west of -180 are the Aleutians, shifted by the boundary build to keep Alaska whole.
+const ALASKA: Bounds = [[-188.5, 51], [-129.5, 71.6]];
+const HAWAII: Bounds = [[-160.4, 18.8], [-154.7, 22.3]];
+const INSET_PADDING = { top: 20, right: 6, bottom: 6, left: 6 }; // top: room for the inset label
 
 const STATUS_TEXT: Record<SnapshotStatus, string> = {
   reported: "Reported",
@@ -79,57 +72,223 @@ const STATUS_TEXT: Record<SnapshotStatus, string> = {
   null_value: "No data: value missing in row",
 };
 
-// MapLibre drops null properties when it tiles GeoJSON, so a missing value arrives as undefined here.
 const fmt = (n: number | null | undefined, digits = 0) =>
   n == null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-function popupHTML(p: CountyProperties, hint?: string): string {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  return `<div class="tip">
-    <div class="tip-title">${esc(p.name)}, ${esc(p.state)} <span class="tip-fips">${p.fips}</span></div>
+function popupHTML(b: BoundaryProperties, p: CountyProperties | undefined, hint?: string): string {
+  const title = `<div class="tip-title">${esc(p?.name ?? b.name)}, ${esc(p?.state ?? b.usps)} <span class="tip-fips">${esc(b.geoid)}</span></div>`;
+  const tail = hint ? `<div class="tip-hint">${hint}</div>` : "";
+  if (!p) return `<div class="tip">${title}<div class="tip-status">Not in the snapshot: left uncoloured</div>${tail}</div>`;
+  return `<div class="tip">${title}
     <div class="tip-status">${STATUS_TEXT[p.status]}</div>
     <table>
       <tr><th>Deaths per 100k</th><td>${fmt(p.deaths_per_100k, 1)}</td></tr>
       <tr><th>Deaths (cumulative)</th><td>${fmt(p.deaths)}</td></tr>
       <tr><th>Cases (cumulative)</th><td>${fmt(p.cases)}</td></tr>
       <tr><th>Population (Apr 2020)</th><td>${fmt(p.population)}</td></tr>
-    </table>${hint ? `<div class="tip-hint">${hint}</div>` : ""}</div>`;
+    </table>${tail}</div>`;
 }
 
 export type BasemapState = "loading" | "online" | "fallback";
 
+interface View {
+  name: "main" | "alaska" | "hawaii";
+  map: MapLibreMap;
+  bounds: Bounds;
+  padding: () => number | { top: number; right: number; bottom: number; left: number };
+  inset: boolean;
+  // Insets sit in the lower-left corner, so their popups open upward and toward the main map:
+  // Alaska (left inset) to the right of the point, Hawaii (right inset) to the left.
+  anchor?: "bottom-left" | "bottom-right";
+  fc: Boundaries | null;
+  ready: boolean;
+  hovered: string | null;
+}
+
 interface Props {
   snapshot: Snapshot | null;
   onBasemap?: (state: BasemapState) => void;
+  /** Short status notices shown in the map's top-left toolbar, after the Reset button. */
+  notices?: ReactNode;
 }
 
-export default function USMap({ snapshot, onBasemap }: Props) {
-  const container = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<MapLibreMap | null>(null);
-  const [ready, setReady] = useState(false);
-  const pinnedRef = useRef<{ popup: Popup | null; fips: string | null }>({ popup: null, fips: null });
+export default function USMap({ snapshot, onBasemap, notices }: Props) {
+  const mainEl = useRef<HTMLDivElement>(null);
+  const akEl = useRef<HTMLDivElement>(null);
+  const hiEl = useRef<HTMLDivElement>(null);
+  const insetsEl = useRef<HTMLDivElement>(null);
+  const views = useRef<View[]>([]);
   const byFips = useRef(new globalThis.Map<string, CountyProperties>());
-  const clusterMarkers = useRef(new globalThis.Map<number, Marker>());
+  const pinned = useRef<{ popup: Popup; boundary: BoundaryProperties } | null>(null);
+  const selected = useRef<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Properties straight from the API (tiled features lose null-valued properties).
-  const propsFor = (fips: string, fallback: CountyProperties) => byFips.current.get(fips) ?? fallback;
-  const unpin = () => {
-    const p = pinnedRef.current.popup;
-    pinnedRef.current = { popup: null, fips: null };
-    p?.remove();
+  const applyRates = (v: View) => {
+    for (const f of v.fc!.features) {
+      const id = f.properties.geoid;
+      const p = byFips.current.get(id);
+      v.map.setFeatureState({ source: SOURCE, id }, { rate: p ? (p.deaths_per_100k ?? -1) : null });
+    }
   };
 
-  // Create the map once.
+  // The selected outline is shared by all three maps (a county appears in exactly one of the insets
+  // or the main map's CONUS view, but Alaska and Hawaii are also on the main map when panned there).
+  const setSelected = (fips: string | null) => {
+    const prev = selected.current;
+    selected.current = fips;
+    for (const v of views.current) {
+      if (!v.ready) continue;
+      if (prev) v.map.setFeatureState({ source: SOURCE, id: prev }, { selected: false });
+      if (fips) v.map.setFeatureState({ source: SOURCE, id: fips }, { selected: true });
+    }
+    const main = mainEl.current;
+    if (main) main.dataset.pinned = fips ?? "";
+  };
+
+  const unpin = () => {
+    const p = pinned.current;
+    if (!p) return;
+    pinned.current = null;
+    setSelected(null);
+    p.popup.remove();
+  };
+
+  const pin = (v: View, boundary: BoundaryProperties, lngLat: LngLat) => {
+    unpin();
+    const popup = new Popup({
+      closeButton: true, closeOnClick: false, offset: 10, className: "pinned",
+      maxWidth: v.inset ? "220px" : "280px", ...(v.anchor ? { anchor: v.anchor } : {}),
+    })
+      .setLngLat(lngLat)
+      .setHTML(popupHTML(boundary, byFips.current.get(boundary.geoid)))
+      .addTo(v.map);
+    popup.on("close", () => {
+      if (pinned.current?.popup === popup) {
+        pinned.current = null;
+        setSelected(null);
+      }
+    });
+    pinned.current = { popup, boundary };
+    setSelected(boundary.geoid);
+  };
+
+  const addCountyLayers = (v: View, beforeFill?: string, beforeTop?: string) => {
+    const m = v.map;
+    m.addSource(SOURCE, { type: "geojson", data: v.fc!, promoteId: "geoid" });
+    m.addLayer({ id: L.fill, type: "fill", source: SOURCE, paint: { "fill-color": FILL } }, beforeFill);
+    m.addLayer({
+      id: L.line, type: "line", source: SOURCE,
+      paint: { "line-color": "rgba(60,60,60,0.3)", "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.2, 5, 0.5, 8, 1] },
+    }, beforeFill);
+    m.addLayer({ id: L.hover, type: "line", source: SOURCE, paint: { "line-color": "#191919", "line-width": 1.25, "line-opacity": whenState("hover", 0.9) } }, beforeTop);
+    m.addLayer({ id: L.halo, type: "line", source: SOURCE, paint: { "line-color": "#ffffff", "line-width": 5, "line-opacity": whenState("selected", 1) } }, beforeTop);
+    m.addLayer({ id: L.selected, type: "line", source: SOURCE, paint: { "line-color": "#191919", "line-width": 2.25, "line-opacity": whenState("selected", 1) } }, beforeTop);
+
+    const countyAt = (e: MapMouseEvent) =>
+      m.queryRenderedFeatures(e.point, { layers: [L.fill] })[0]?.properties as BoundaryProperties | undefined;
+    const setHover = (fips: string | null) => {
+      if (v.hovered === fips) return;
+      if (v.hovered) m.setFeatureState({ source: SOURCE, id: v.hovered }, { hover: false });
+      v.hovered = fips;
+      if (fips) m.setFeatureState({ source: SOURCE, id: fips }, { hover: true });
+    };
+
+    // Hover: transient details and a thin outline.
+    const hover = new Popup({
+      closeButton: false, closeOnClick: false, offset: 10,
+      maxWidth: v.inset ? "220px" : "280px", ...(v.anchor ? { anchor: v.anchor } : {}),
+    });
+    m.on("mousemove", (e: MapMouseEvent) => {
+      const b = countyAt(e);
+      m.getCanvas().style.cursor = b ? "pointer" : "";
+      setHover(b?.geoid ?? null);
+      if (!b || b.geoid === pinned.current?.boundary.geoid) {
+        hover.remove();
+        return;
+      }
+      hover.setLngLat(e.lngLat).setHTML(popupHTML(b, byFips.current.get(b.geoid), "Click to pin")).addTo(m);
+    });
+    m.on("mouseout", () => {
+      hover.remove();
+      setHover(null);
+    });
+
+    // Click or tap: pin details and outline the county until closed, Escape, or a click on empty map.
+    m.on("click", (e: MapMouseEvent) => {
+      const b = countyAt(e);
+      hover.remove();
+      if (b) pin(v, b, e.lngLat);
+      else unpin();
+    });
+  };
+
+  // Create the three maps once.
   useEffect(() => {
     let cancelled = false;
-    let map: MapLibreMap | null = null;
+    const ctrl = new AbortController();
     onBasemap?.("loading");
+    const boundaries = fetchBoundaries(ctrl.signal);
+    boundaries.catch((e: unknown) => {
+      if (cancelled) return;
+      console.error("County boundaries could not be loaded:", e);
+      setError(e instanceof Error ? e.message : String(e));
+    });
+
+    // Start a view once its style is parsed ("style.load"; "load" would also wait for basemap tiles)
+    // and the boundaries have arrived.
+    const start = (v: View, filter?: (b: BoundaryProperties) => boolean) => {
+      views.current.push(v);
+      v.map.once("style.load", () => {
+        boundaries.then((fc) => {
+          if (cancelled) return;
+          v.fc = filter ? { ...fc, features: fc.features.filter((f) => filter(f.properties)) } : fc;
+          let beforeFill: string | undefined;
+          let beforeTop: string | undefined;
+          if (!v.inset) {
+            const layers = v.map.getStyle().layers;
+            beforeTop = layers.find((l) => l.type === "symbol")?.id; // basemap labels stay on top
+            beforeFill = layers.some((l) => l.id === "boundary_3") ? "boundary_3" : beforeTop; // state borders too
+          }
+          addCountyLayers(v, beforeFill, beforeTop);
+          v.ready = true;
+          applyRates(v);
+          if (selected.current) v.map.setFeatureState({ source: SOURCE, id: selected.current }, { selected: true });
+          if (!v.inset) setReady(true);
+          // Camera on the container, for tests and debugging.
+          const markView = () => {
+            const el = v.map.getContainer();
+            el.dataset.zoom = v.map.getZoom().toFixed(2);
+            el.dataset.bounds = JSON.stringify(v.map.getBounds().toArray().map((p) => p.map((x) => +x.toFixed(4))));
+          };
+          v.map.on("moveend", markView);
+          markView();
+          v.map.getContainer().dataset.ready = "true";
+        }, () => {});
+      });
+    };
+
+    const insetMap = (el: HTMLDivElement, bounds: Bounds) =>
+      new MapLibreMap({
+        container: el, style: plainStyle(LAND), bounds, fitBoundsOptions: { padding: INSET_PADDING }, attributionControl: false,
+        // Selectable but fixed: hover and click work, the view does not move.
+        dragPan: false, scrollZoom: false, boxZoom: false, dragRotate: false, keyboard: false,
+        doubleClickZoom: false, touchZoomRotate: false, touchPitch: false,
+      });
+    start({ name: "alaska", map: insetMap(akEl.current!, ALASKA), bounds: ALASKA, padding: () => INSET_PADDING, inset: true, anchor: "bottom-left", fc: null, ready: false, hovered: null },
+      (b) => b.geoid.startsWith("02"));
+    start({ name: "hawaii", map: insetMap(hiEl.current!, HAWAII), bounds: HAWAII, padding: () => INSET_PADDING, inset: true, anchor: "bottom-right", fc: null, ready: false, hovered: null },
+      (b) => b.geoid.startsWith("15"));
+
+    // Keep the lower 48 clear of the insets in the lower-left corner.
+    const mainPadding = () => ({ top: 44, right: 20, left: 20, bottom: (insetsEl.current?.offsetHeight ?? 0) + 24 });
 
     (async () => {
-      let style: StyleSpecification | string = FALLBACK_STYLE;
+      let style: StyleSpecification = plainStyle(LAND);
       let state: BasemapState = "fallback";
       try {
-        const res = await fetch(BASEMAP_URL);
+        const res = await fetch(BASEMAP_URL, { signal: ctrl.signal });
         if (res.ok) {
           style = (await res.json()) as StyleSpecification;
           state = "online";
@@ -137,156 +296,81 @@ export default function USMap({ snapshot, onBasemap }: Props) {
       } catch {
         /* offline: keep the fallback style */
       }
-      if (cancelled || !container.current) return;
+      if (cancelled || !mainEl.current) return;
       onBasemap?.(state);
 
-      map = new MapLibreMap({
-        container: container.current,
-        style,
-        bounds: CONUS,
-        fitBoundsOptions: { padding: 20 },
-        attributionControl: false,
+      const map = new MapLibreMap({
+        container: mainEl.current, style, bounds: CONUS, fitBoundsOptions: { padding: mainPadding() }, attributionControl: false,
       });
       map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-      map.addControl(new AttributionControl({ compact: true, customAttribution: "County points: U.S. Census Bureau 2023 Gazetteer" }));
-      mapRef.current = map;
-
-      // "style.load" fires once the style is parsed; "load" would also wait for every basemap tile,
-      // so a slow tile server would hold back the county data.
-      map.once("style.load", () => {
-        const m = map!;
-        m.addSource("counties", {
-          type: "geojson",
-          data: { type: "FeatureCollection", features: [] },
-          cluster: true,
-          clusterMaxZoom: CLUSTER_MAX_ZOOM,
-          clusterRadius: CLUSTER_RADIUS,
-        });
-        // Individual points only (clusters are drawn as HTML buttons below).
-        // Reported value (including a true 0): filled circle with a 1px surface ring.
-        m.addLayer({
-          id: "county-value",
-          type: "circle",
-          source: "counties",
-          filter: ["all", IS_POINT, ["!=", ["get", "deaths_per_100k"], null]],
-          paint: { "circle-color": colorExpr, "circle-radius": radiusExpr, "circle-stroke-color": "#ffffff", "circle-stroke-width": 0.75 },
-        });
-        // Missing value (no row, NULL value, or no population): hollow gray ring, drawn on top.
-        m.addLayer({
-          id: "county-missing",
-          type: "circle",
-          source: "counties",
-          filter: ["all", IS_POINT, ["==", ["get", "deaths_per_100k"], null]],
-          paint: { "circle-color": "rgba(0,0,0,0)", "circle-radius": radiusExpr, "circle-stroke-color": NO_DATA_STROKE, "circle-stroke-width": 1.5 },
-        });
-
-        // Clusters as HTML buttons: the count needs no map fonts (the offline style has none),
-        // and a button is clickable, tappable and keyboard-focusable.
-        const updateClusters = () => {
-          if (!m.getSource("counties") || !m.isSourceLoaded("counties")) return;
-          const seen = new Set<number>();
-          for (const f of m.querySourceFeatures("counties", { filter: ["has", "point_count"] })) {
-            const props = f.properties as { cluster_id: number; point_count: number };
-            const id = props.cluster_id;
-            if (seen.has(id)) continue; // a cluster can appear in several tiles
-            seen.add(id);
-            if (clusterMarkers.current.has(id)) continue;
-            const lngLat = (f.geometry as GeoJSON.Point).coordinates as [number, number];
-            const el = clusterButton(props.point_count, () => {
-              m.easeTo({ center: lngLat, zoom: Math.max(m.getZoom(), SEPARATE_ZOOM) });
-            });
-            clusterMarkers.current.set(id, new Marker({ element: el }).setLngLat(lngLat).addTo(m));
-          }
-          for (const [id, marker] of clusterMarkers.current) {
-            if (!seen.has(id)) {
-              marker.remove();
-              clusterMarkers.current.delete(id);
-            }
-          }
-          m.getContainer().dataset.clusters = String(clusterMarkers.current.size);
-        };
-        m.on("render", updateClusters);
-        // Current zoom on the container, for tests and debugging.
-        const markZoom = () => (m.getContainer().dataset.zoom = m.getZoom().toFixed(2));
-        m.on("moveend", markZoom);
-        markZoom();
-
-        // Nearest county under a point; the hit box is larger than the mark (bigger still for touch).
-        const countyAt = (e: MapMouseEvent, pad: number) => {
-          const { x, y } = e.point;
-          return m.queryRenderedFeatures([[x - pad, y - pad], [x + pad, y + pad]], {
-            layers: ["county-missing", "county-value"],
-          })[0];
-        };
-
-        // Hover: transient popup. One handler for both layers, because per-layer mouseleave
-        // handlers would remove each other's popup.
-        const hover = new Popup({ closeButton: false, closeOnClick: false, offset: 8, maxWidth: "280px" });
-        m.on("mousemove", (e: MapMouseEvent) => {
-          const f = countyAt(e, 3);
-          const fips = (f?.properties as CountyProperties | undefined)?.fips;
-          m.getCanvas().style.cursor = f ? "pointer" : "";
-          if (!f || fips === pinnedRef.current.fips) {
-            hover.remove();
-            return;
-          }
-          hover.setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
-            .setHTML(popupHTML(propsFor(fips!, f.properties as unknown as CountyProperties), "Click to pin")).addTo(m);
-        });
-        m.on("mouseout", () => hover.remove());
-
-        // Click or tap: pin the county's details until closed, Escape, or a click on empty map.
-        m.on("click", (e: MapMouseEvent) => {
-          const pad = (e.originalEvent as PointerEvent).pointerType === "touch" ? 10 : 4;
-          const f = countyAt(e, pad);
-          unpin();
-          if (!f) return;
-          hover.remove();
-          const fips = (f.properties as CountyProperties).fips;
-          const popup = new Popup({ closeButton: true, closeOnClick: false, offset: 8, maxWidth: "280px", className: "pinned" })
-            .setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
-            .setHTML(popupHTML(propsFor(fips, f.properties as unknown as CountyProperties)))
-            .addTo(m);
-          popup.on("close", () => {
-            if (pinnedRef.current.popup === popup) pinnedRef.current = { popup: null, fips: null };
-          });
-          pinnedRef.current = { popup, fips };
-        });
-        m.getContainer().addEventListener("keydown", (ev) => {
-          if (ev.key === "Escape") unpin();
-        });
-        setReady(true);
+      map.addControl(new AttributionControl({ compact: true, customAttribution: "Counties: U.S. Census Bureau 2023" }));
+      // On phones, start with the attribution collapsed to its (i) button so it does not cover the map.
+      map.once("load", () => {
+        if (map.getContainer().clientWidth < 640) {
+          map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+        }
       });
+      start({ name: "main", map, bounds: CONUS, padding: mainPadding, inset: false, fc: null, ready: false, hovered: null });
     })();
+
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") unpin();
+    };
+    document.addEventListener("keydown", onKey);
 
     return () => {
       cancelled = true;
-      clusterMarkers.current.clear();
-      map?.remove();
-      mapRef.current = null;
+      ctrl.abort();
+      document.removeEventListener("keydown", onKey);
+      pinned.current = null;
+      selected.current = null;
+      for (const v of views.current) v.map.remove();
+      views.current = [];
       setReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Push new snapshot data into the existing source.
+  // New date: rewrite fills and the pinned details in place. The camera is never touched.
   useEffect(() => {
-    if (!ready || !snapshot) return;
+    if (!snapshot) return;
     byFips.current = new globalThis.Map(snapshot.features.map((f) => [f.properties.fips, f.properties]));
-    const src = mapRef.current?.getSource("counties") as GeoJSONSource | undefined;
-    // New data means new cluster ids: drop the old buttons; the next render rebuilds them.
-    for (const marker of clusterMarkers.current.values()) marker.remove();
-    clusterMarkers.current.clear();
-    src?.setData(snapshot);
-    // Keep a pinned county open across date changes, showing the new date's values.
-    const { popup, fips } = pinnedRef.current;
-    if (popup && fips) {
-      const p = byFips.current.get(fips);
-      if (p) popup.setHTML(popupHTML(p));
-      else unpin();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, snapshot]);
+    for (const v of views.current) if (v.ready) applyRates(v);
+    const p = pinned.current;
+    if (p) p.popup.setHTML(popupHTML(p.boundary, byFips.current.get(p.boundary.geoid)));
+  }, [snapshot]);
 
-  return <div ref={container} className="map" role="region" aria-label="Map of US counties, deaths per 100,000" />;
+  return (
+    <>
+      {/* Reset button and notices share one wrapping row, so a notice never covers the button.
+          It comes first in the DOM so keyboard focus reaches Reset before the map. */}
+      <div className="map-toolbar">
+        <button
+          type="button"
+          className="reset-map"
+          disabled={!ready}
+          onClick={() => {
+            for (const v of views.current) v.map.fitBounds(v.bounds, { padding: v.padding() });
+          }}
+        >
+          Reset map view
+        </button>
+        {error && (
+          <p className="map-notice warn" role="alert">County boundaries could not be loaded, so counties are not shown.</p>
+        )}
+        {notices}
+      </div>
+      <div ref={mainEl} className="map" role="region" aria-label="Map of US counties, deaths per 100,000" />
+      <div ref={insetsEl} className="insets">
+        <div className="inset inset-ak">
+          <div ref={akEl} className="inset-map" role="region" aria-label="Alaska inset map" />
+          <span className="inset-label">Alaska</span>
+        </div>
+        <div className="inset inset-hi">
+          <div ref={hiEl} className="inset-map" role="region" aria-label="Hawaii inset map" />
+          <span className="inset-label">Hawaii</span>
+        </div>
+      </div>
+    </>
+  );
 }

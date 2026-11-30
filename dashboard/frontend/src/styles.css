@@ -4,9 +4,29 @@
   --text: #191919;
   --text-2: #666666;
   --border: #e7e7e7;
-  --warn: #8a5a00;
-  --warn-bg: #fff4d6;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Roboto (Google Fonts, index.html) everywhere; system-ui only if it fails to load. */
+  --font: "Roboto", system-ui, sans-serif;
+  color-scheme: light dark; /* native controls (date picker icon) follow the theme */
+  /* Shared spacing scale (px). */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  /* Keyboard focus ring on the page's own surfaces (flips with the theme). */
+  --focus: #191919;
+  /* Map chrome (controls, notices, popups) sits on the light basemap in both themes,
+     so it uses fixed light inks and a dark focus ring. */
+  --map-surface: #ffffff;
+  --map-ink: #191919;
+  --map-ink-2: #666666;
+  --map-border: #d4d4d4;
+  --map-focus: #191919;
+  --map-warn: #8a5a00;
+  --map-warn-bg: #fff4d6;
+  --ctrl: 32px; /* map button size; 44px on mobile */
+  font-family: var(--font);
   color: var(--text);
   background: var(--page);
   font-variant-numeric: tabular-nums;
@@ -19,72 +39,155 @@
     --text: #efefef;
     --text-2: #9c9c9c;
     --border: #303030;
-    --warn: #ffd27a;
-    --warn-bg: #3a2c0a;
+    --focus: #efefef;
   }
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); }
-h1 { font-size: 1.25rem; margin: 0 0 4px; }
-h2 { font-size: 0.95rem; margin: 0 0 8px; }
-h3 { font-size: 0.8rem; margin: 14px 0 4px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+/* Type scale (px; the root font size stays at the browser default so rem dimensions do not shift):
+   title 28 (24 on mobile) / 700, panel heading 16 / 500, body and controls 14 / 400,
+   secondary 12-13. Weights 400, 500, 700 only: those are the Roboto weights loaded. */
+body { margin: 0; background: var(--page); font-size: 14px; }
+/* Form controls and MapLibre (whose CSS sets `font: 12px Helvetica Neue`, which also resets numerals)
+   do not inherit the page font, so set it on them explicitly. */
+button, input, select, textarea, .maplibregl-map, .maplibregl-popup-content {
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+h1 { font-size: 28px; line-height: 1.2; font-weight: 700; margin: 0 0 var(--space-1); }
+h2 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
+h3 { font-size: 13px; font-weight: 500; margin: 14px 0 4px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
 p { margin: 0; }
+/* One visible focus ring for keyboard users; map chrome overrides the colour below. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
 
 .app { display: flex; flex-direction: column; height: 100vh; }
-.header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.date { display: flex; flex-direction: column; font-size: 0.8rem; color: var(--text-2); gap: 4px; }
-.date input { font: inherit; font-size: 0.9rem; padding: 4px 6px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-5); padding: var(--space-4) var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.date { display: flex; flex-direction: column; flex-shrink: 0; font-size: 13px; color: var(--text-2); gap: var(--space-1); }
+.date input { font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 
 .layout { flex: 1; display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
-.map-wrap { position: relative; min-height: 360px; }
+/* overflow: hidden keeps inset popups from widening the page (sideways scroll on phones). */
+.map-wrap { position: relative; min-height: 360px; overflow: hidden; }
 .map { position: absolute; inset: 0; }
-.side { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--border); }
-.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 0.85rem; }
+/* ---- Sidebar: both cards share one type scale and spacing rhythm ----
+   body 14px/1.45 (legend labels, coverage text, details, list)
+   meta 12px/1.4 muted (date, explanatory notes)
+   heading 16px/1.3 weight 500, 12px below; card padding 16px; 16px between cards, 12px between groups */
+.side { overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); border-left: 1px solid var(--border); }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: var(--space-4); font-size: 14px; line-height: 1.45; text-wrap: pretty; }
+.panel h2 { font-size: 16px; line-height: 1.3; font-weight: 500; margin: 0 0 var(--space-3); }
 
 .muted { color: var(--text-2); }
-.small { font-size: 0.75rem; margin-top: 8px; }
-.stat strong { font-size: 1.1rem; }
-.warn { color: var(--warn); background: var(--warn-bg); padding: 6px 8px; border-radius: 6px; }
-details { margin-top: 4px; }
-summary { cursor: pointer; color: var(--text-2); }
-.fips-list { list-style: none; padding: 0; margin: 6px 0 0; max-height: 220px; overflow-y: auto; }
-.fips-list li { padding: 2px 0; }
+.small { font-size: 12px; line-height: 1.4; }
+.panel > .small { margin-top: var(--space-3); } /* explanatory note at the end of a card */
 
-.legend { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-.legend li { display: flex; align-items: center; gap: 8px; }
-.swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-.swatch.ring { background: transparent; border: 1.5px solid; }
-.swatch.cluster-swatch { width: 18px; height: 18px; flex: none; background: #5c5c5c; color: #ffffff; font-size: 9px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+/* Coverage: count first, then the loaded date, then the optional missing-area list below a rule. */
+.coverage-summary { display: grid; gap: var(--space-1); }
+.stat strong { display: block; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; }
+.panel details { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.panel summary { cursor: pointer; color: var(--text); font-weight: 500; }
+.panel summary::marker { color: var(--text-2); }
+/* No height cap: the sidebar already scrolls, and a nested scroller makes the list harder to scan. */
+.fips-list { list-style: none; padding: 0; margin: var(--space-2) 0 0; }
+.fips-list li { padding: var(--space-1) 0; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
+.fips-list li:first-child { border-top: none; }
 
-.overlay { position: absolute; top: 12px; left: 12px; background: var(--surface); color: var(--text); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
-.overlay.error { color: var(--warn); background: var(--warn-bg); max-width: 420px; }
-.badge { position: absolute; bottom: 28px; left: 12px; background: var(--warn-bg); color: var(--warn); padding: 4px 8px; border-radius: 6px; font-size: 0.75rem; }
+/* Legend: fixed 18px swatch column so every dot and label lines up; equal row height and gap. */
+.legend { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.legend li { display: grid; grid-template-columns: 18px 1fr; column-gap: var(--space-3); align-items: center; min-height: 20px; }
+/* Square swatches: the map fills areas. The inset ring keeps the palest gold visible on white. */
+.swatch { width: 18px; height: 14px; border-radius: 3px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
 
-/* Count-only cluster: neutral gray, so it never reads as a deaths-per-100k colour. */
-.cluster {
-  display: flex; align-items: center; justify-content: center; padding: 0;
-  border-radius: 50%; border: 2px solid #ffffff; background: #5c5c5c; color: #ffffff;
-  font: 600 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); cursor: zoom-in;
+/* ---- Map chrome: same font, spacing scale, borders and radius as the sidebar, fixed light inks ---- */
+/* Top-left row: Reset button, then notices. It wraps instead of overlapping, and stops short of the
+   zoom buttons in the top-right corner. */
+.map-toolbar {
+  position: absolute; z-index: 2; top: var(--space-3); left: var(--space-3);
+  right: calc(var(--space-3) * 2 + var(--ctrl));
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2);
+  pointer-events: none; /* the empty part of the row must not block the map */
 }
-.cluster:hover { background: #3d3d3d; }
-.cluster:focus-visible { outline: 2px solid #257de0; outline-offset: 2px; }
+.map-toolbar > * { pointer-events: auto; }
+.reset-map, .map-notice {
+  border: 1px solid var(--map-border); border-radius: 6px; background: var(--map-surface); color: var(--map-ink);
+  font: inherit; font-size: 14px; line-height: 1.4; padding: 6px var(--space-3);
+}
+.reset-map { min-height: var(--ctrl); cursor: pointer; flex: none; }
+.reset-map:hover:not(:disabled) { background: #f2f2f2; }
+.reset-map:disabled { color: var(--map-ink-2); cursor: default; }
+.map-notice { margin: 0; max-width: 360px; }
+.map-notice.warn { color: var(--map-warn); background: var(--map-warn-bg); border-color: #ecd9a6; }
+
+/* MapLibre zoom buttons and attribution: the same border, radius and size, no drop shadow. */
+.maplibregl-ctrl-top-right .maplibregl-ctrl { margin: var(--space-3) var(--space-3) 0 0; }
+.maplibregl-ctrl-group:not(:empty) { box-shadow: none; border: 1px solid var(--map-border); border-radius: 6px; background: var(--map-surface); }
+.maplibregl-ctrl-group button { width: var(--ctrl); height: var(--ctrl); }
+.maplibregl-ctrl-group button + button { border-top-color: var(--map-border); }
+
+/* Dark focus ring on everything drawn over the light map, in both themes. Buttons inside a
+   control group or popup use an inset ring so a neighbour or the popup edge cannot hide it. */
+.map-wrap :focus-visible { outline: 2px solid var(--map-focus); outline-offset: 2px; }
+.maplibregl-ctrl button:focus, .maplibregl-ctrl button:focus-visible { box-shadow: none; }
+.maplibregl-ctrl-group button:focus-visible,
+.maplibregl-popup-close-button:focus-visible { outline-offset: -3px; }
+.maplibregl-ctrl-group button:first-child:focus-visible { border-radius: 5px 5px 0 0; }
+.maplibregl-ctrl-group button:last-child:focus-visible { border-radius: 0 0 5px 5px; }
+.maplibregl-canvas:focus-visible { outline-offset: -2px; }
+
+/* Alaska and Hawaii insets: fixed views (no pan or zoom), hover and click like the main map.
+   Light inks on a light land colour, like the basemap and popups. overflow stays visible so a
+   pinned popup can extend over the main map. */
+.insets { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: flex-end; gap: 8px; z-index: 2; }
+.inset { position: relative; background: #f2f2ef; border: 1px solid #c9c9c9; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.inset-ak { width: 210px; height: 140px; }
+.inset-hi { width: 140px; height: 96px; }
+.inset-map { position: absolute; inset: 0; }
+.inset .maplibregl-map { overflow: visible; }
+/* A popup inside a small inset would otherwise shrink to the inset's width. */
+.inset .maplibregl-popup { width: max-content; z-index: 3; } /* above the inset label */
+/* The inset with an open popup sits above its neighbour, so the popup is never covered. */
+.inset:has(.maplibregl-popup) { z-index: 1; }
+.inset-label { position: absolute; top: 4px; left: 6px; font-size: 12px; font-weight: 500; color: #4a4a4a; pointer-events: none; }
 
 /* Map popup: always on the light basemap, so it uses fixed light inks. */
-.maplibregl-popup-content { padding: 8px 10px; color: #191919; font-size: 0.8rem; }
-.tip-title { font-weight: 600; }
-.tip-fips { color: #666666; font-weight: 400; font-family: ui-monospace, Menlo, monospace; }
-.tip-status { color: #666666; margin: 2px 0 4px; }
+.maplibregl-popup-content {
+  padding: var(--space-2) var(--space-3); color: var(--map-ink); font-size: 14px; line-height: 1.4;
+  border: 1px solid var(--map-border); border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+.tip-title { font-weight: 700; }
+.tip-fips { color: #666666; font-weight: 400; font-size: 13px; }
+.tip-status { color: #666666; font-size: 13px; margin: 2px 0 4px; }
 .tip table { border-collapse: collapse; }
 .tip th { text-align: left; font-weight: 400; color: #666666; padding: 1px 12px 1px 0; }
 .tip td { text-align: right; }
-.tip-hint { color: #666666; font-size: 0.7rem; margin-top: 4px; }
-.pinned .maplibregl-popup-content { padding-right: 22px; box-shadow: 0 0 0 1.5px #191919, 0 1px 4px rgba(0, 0, 0, 0.2); }
-.pinned .maplibregl-popup-close-button { font-size: 16px; width: 22px; height: 22px; }
+.tip-hint { color: #666666; font-size: 12px; margin-top: var(--space-1); }
+.pinned .maplibregl-popup-content { padding-right: 32px; border-color: var(--map-ink); box-shadow: 0 0 0 0.5px var(--map-ink), 0 2px 8px rgba(0, 0, 0, 0.16); }
+.pinned .maplibregl-popup-close-button { font-size: 18px; width: 28px; height: 28px; color: var(--map-ink-2); border-radius: 0 7px 0 6px; }
+.pinned .maplibregl-popup-close-button:hover { color: var(--map-ink); background: #f2f2f2; }
 
 @media (max-width: 760px) {
+  h1 { font-size: 24px; }
+  /* Stack the title block and the date picker. */
+  .header { flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); }
   .layout { grid-template-columns: 1fr; grid-template-rows: 60vh auto; }
-  .side { border-left: none; border-top: 1px solid var(--border); padding: 12px 16px; }
+  /* Let the page grow and scroll on narrow screens; with a fixed 100vh app the sidebar was a
+     168px scrolling strip under the map. */
+  .app { height: auto; min-height: 100vh; }
+  .side { border-left: none; border-top: 1px solid var(--border); padding: var(--space-4); overflow: visible; }
+  /* Comfortable tap targets (44px) for the map buttons, the date input and the list toggle. */
+  :root { --ctrl: 44px; }
+  .date input { min-height: 44px; }
+  .panel details { padding-top: 0; }
+  .panel summary { padding: var(--space-3) 0; min-height: 44px; }
+  .pinned .maplibregl-popup-content { padding-right: 40px; }
+  .pinned .maplibregl-popup-close-button { width: 36px; height: 36px; }
+  .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 32px; }
+  .maplibregl-ctrl-attrib-button { width: 32px; height: 32px; background-position: center; }
+  .insets { left: 8px; bottom: 8px; gap: 6px; }
+  .inset-ak { width: 150px; height: 100px; }
+  .inset-hi { width: 100px; height: 68px; }
+  /* Keep the map attribution above the insets, which fill most of the bottom edge. */
+  .map .maplibregl-ctrl-bottom-right { bottom: 112px; }
 }

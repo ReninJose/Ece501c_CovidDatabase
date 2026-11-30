@@ -42,6 +42,22 @@ export interface MapCoverage {
   points_without_db_county: string[] | null;
 }
 
+/** Join between /api/snapshot counties and /api/boundaries polygons, by five-digit FIPS text. */
+export interface BoundaryCoverage {
+  verified: boolean;
+  reason: string | null;
+  source: Record<string, unknown> | null;
+  snapshot_areas: number;
+  joined: number | null;
+  snapshot_fips_without_boundary: CountyRef[] | null; // uncoloured on the map
+  boundaries_without_snapshot_county: string[] | null; // uncoloured on the map
+  missing_data_fips: string[] | null; // gray on the map
+  boundaries_total: number | null;
+  duplicate_geoid: string[] | null;
+  invalid_geoid: string[] | null;
+  invalid_geometry: string[] | null;
+}
+
 export interface SnapshotMeta {
   date: string;
   date_range: [string, string];
@@ -49,12 +65,22 @@ export interface SnapshotMeta {
   scope: string;
   snapshot_coverage: SnapshotCoverage;
   map_coverage: MapCoverage;
+  boundary_coverage: BoundaryCoverage;
   sources: Record<string, string>;
 }
 
-export interface Snapshot extends GeoJSON.FeatureCollection<GeoJSON.Point, CountyProperties> {
+/** One feature per county in scope; geometry is null when the county has no valid point. */
+export interface Snapshot extends GeoJSON.FeatureCollection<GeoJSON.Point | null, CountyProperties> {
   meta: SnapshotMeta;
 }
+
+export interface BoundaryProperties {
+  geoid: string; // five-digit text, joins to CountyProperties.fips
+  name: string;
+  usps: string;
+}
+
+export type Boundaries = GeoJSON.FeatureCollection<GeoJSON.Polygon | GeoJSON.MultiPolygon, BoundaryProperties>;
 
 async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, { signal });
@@ -69,6 +95,11 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
     throw new Error(`${res.status}: ${detail}`);
   }
   return res.json() as Promise<T>;
+}
+
+/** County boundaries (Census 2023, 1:20,000,000), 50 states + DC. Fetched once. */
+export function fetchBoundaries(signal?: AbortSignal): Promise<Boundaries> {
+  return getJSON<Boundaries>("/api/boundaries", signal);
 }
 
 /** Omit `date` to get the last date in the data. */
