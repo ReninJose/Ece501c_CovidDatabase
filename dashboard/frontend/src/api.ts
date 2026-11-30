@@ -178,3 +178,71 @@ export function fetchSnapshot(date?: string, signal?: AbortSignal): Promise<Snap
   const q = date ? `?date=${encodeURIComponent(date)}` : "";
   return getJSON<Snapshot>(`/api/snapshot${q}`, signal);
 }
+
+// ---- Report analyses 2 and 3 (computed once by the API from report/sql/; the database is read-only)
+
+export interface WaveWindow {
+  wave: number;
+  label: string; // "W1"
+  t0: string;
+  t1: string;
+  duration_days: number;
+  counties_eligible: number;
+  counties_denominator: number;
+  net_cases: number;
+  az_rate_per_100k: number; // Arizona pooled, full window
+  az_avg_weekly_rate: number;
+  counties_negative_net: number;
+}
+
+export interface WaveCell {
+  wave: number;
+  label: string;
+  net_cases: number;
+  rate_per_100k: number; // net reported cases per 100,000 over the full window
+  avg_weekly_rate: number; // rate_per_100k * 7 / window days
+  rank: number; // within this wave, 1 = highest
+  rank_change: number | null; // previous wave's rank - this rank (null for W1)
+}
+
+export interface WaveCounty {
+  fips: string;
+  name: string;
+  population: number;
+  waves: WaveCell[];
+}
+
+export interface Waves {
+  windows: WaveWindow[];
+  counties: WaveCounty[];
+  meta: { population_date: string; definitions: Record<string, string>; sql: string[] };
+}
+
+export interface DensityPoint {
+  fips: string;
+  name: string;
+  state: string;
+  population: number;
+  density: number; // people per km2, April 2020
+  net_cases: number;
+  rate_per_100k: number;
+  arizona: boolean;
+}
+
+export interface Density {
+  points: DensityPoint[];
+  coverage: { eligible: number; denominator: number };
+  excluded: CountyRef[];
+  spearman_rho: number;
+  quintiles: { q: number; n: number; density_min: number; density_max: number; median_rate: number }[];
+  meta: { start: string; end: string; population_date: string; scope: string; sql: string[] };
+}
+
+// The results never change while the API runs, so each is fetched once per page load (a failed
+// request is dropped from the cache, so revisiting the tab retries).
+const once = <T,>(path: string) => {
+  let p: Promise<T> | null = null;
+  return () => (p ??= getJSON<T>(path).catch((e) => { p = null; throw e; }));
+};
+export const fetchWaves = once<Waves>("/api/waves");
+export const fetchDensity = once<Density>("/api/density");

@@ -30,6 +30,11 @@
   --warn: #8a5a00;
   --warn-bg: #fff4d6;
   --warn-border: #ecd9a6;
+  /* Arizona Waves heatmap: one sequential blue ramp (the report figure's), 0 -> highest. In dark mode
+     the same steps run the other way, so 0 recedes into the dark surface. Cell text picks the ink
+     (#191919 or #ffffff) with more contrast against each fill. */
+  --heat-1: #cce3fd; --heat-2: #9dc8f7; --heat-3: #6aabf1; --heat-4: #338ced;
+  --heat-5: #2370cd; --heat-6: #1757ac; --heat-7: #0e3d7e;
   font-family: var(--font);
   color: var(--text);
   background: var(--page);
@@ -47,6 +52,8 @@
     --warn: #f0c66b;
     --warn-bg: #2b2210;
     --warn-border: #5a4520;
+    --heat-1: #0e3d7e; --heat-2: #1757ac; --heat-3: #2370cd; --heat-4: #338ced;
+    --heat-5: #6aabf1; --heat-6: #9dc8f7; --heat-7: #cce3fd;
   }
 }
 
@@ -213,6 +220,43 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .summary th:first-child { text-align: left; padding-left: 0; }
 .summary tbody th { font-weight: 400; }
 
+/* ---- Arizona Waves: legend, 15 x 4 grid of cell buttons and a details card ---- */
+.waves-legend { margin-top: var(--space-3); max-width: 420px; }
+.waves-ramp { height: 12px; border-radius: 3px; margin-top: var(--space-2); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.waves-ticks { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.waves-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-4); align-items: start; }
+.waves-layout > * { min-width: 0; }
+.waves-grid { border-collapse: separate; border-spacing: 2px; width: 100%; table-layout: fixed; font-size: 14px; }
+.waves-grid th { font-weight: 400; color: var(--text-2); font-size: 13px; line-height: 1.3; }
+.waves-grid thead th { vertical-align: bottom; text-align: center; padding: 0 2px var(--space-2); }
+.waves-grid .waves-corner { width: 108px; text-align: left; }
+.waves-grid tbody th { text-align: left; color: var(--text); padding-right: var(--space-2); overflow-wrap: anywhere; }
+.waves-wlabel { display: block; color: var(--text); font-weight: 500; font-size: 14px; }
+.waves-wdates, .waves-wdays { display: block; font-size: 12px; }
+.waves-grid td { padding: 0; }
+.waves-cell {
+  display: block; width: 100%; min-height: 36px; padding: 0 var(--space-1); border: 0; border-radius: 4px;
+  font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: center;
+}
+.waves-cell:hover { box-shadow: inset 0 0 0 2px var(--surface); }
+.waves-cell[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: 1px; }
+.waves-card { position: sticky; top: var(--space-4); }
+.waves-card h2 { margin-bottom: var(--space-1); }
+.waves-card-when { margin-bottom: var(--space-3); }
+.waves-card-when strong { color: var(--text); font-weight: 500; }
+.waves-dl { margin: 0; display: grid; gap: var(--space-3); }
+.waves-dl > div { display: grid; gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.waves-dl dt { font-size: 13px; color: var(--text-2); }
+.waves-dl dd { margin: 0; font-weight: 500; }
+.waves-dl dd.small { font-weight: 400; }
+.waves-big { font-size: 22px; line-height: 1.2; font-weight: 700 !important; }
+
+/* ---- Population Density ---- */
+.density-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); align-items: start; }
+.density-cards > * { min-width: 0; }
+.density-cards .panel > p + p { margin-top: var(--space-3); }
+.density-excl { margin: var(--space-3) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-2); }
+
 /* ---- Map chrome: same font, spacing scale, borders and radius as the sidebar, fixed light inks ---- */
 /* Top-left row: Reset button, then notices. It wraps instead of overlapping, and stops short of the
    zoom buttons in the top-right corner. */
@@ -306,6 +350,22 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .layout.offstage { bottom: auto; }
   .trends-page { padding: var(--space-4); }
   .filter-dates { padding-top: 0; }
+  .tabs { flex-wrap: wrap; column-gap: var(--space-4); } /* four tabs wrap to a second row; none hidden off-screen */
+  .tab { white-space: nowrap; }
+  .waves-layout { grid-template-columns: minmax(0, 1fr); }
+  .waves-grid { border-spacing: 1px; }
+  .waves-grid .waves-corner { width: 76px; }
+  .waves-grid tbody th { font-size: 13px; padding-right: var(--space-1); }
+  .waves-cell { min-height: 44px; padding: 0; font-size: 13px; }
+  /* The card stays at the bottom of the screen while scrolling the grid, so a tap shows its details. */
+  .waves-card { position: static; padding: var(--space-3); }
+  .waves-card.is-pinned { position: sticky; top: auto; bottom: 0; z-index: 1; box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.12); }
+  .waves-card .waves-dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .waves-card .waves-dl > div { padding-top: var(--space-2); }
+  .waves-card .waves-dl dd.small, .waves-card-note { display: none; } /* full wording is in each cell's label */
+  .waves-card-when { margin-bottom: var(--space-2); }
+  .waves-big { font-size: 18px; }
+  .density-cards { grid-template-columns: minmax(0, 1fr); }
   .filter-dates .date { flex: 1 1 140px; }
   .chip-remove { width: 44px; height: 44px; margin: -6px -2px -6px 0; } /* 44px target, chip stays compact */
   .combo-list li { min-height: 44px; display: flex; align-items: center; }

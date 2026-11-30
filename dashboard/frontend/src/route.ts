@@ -5,10 +5,14 @@ import { useCallback, useEffect, useState } from "react";
  *   #/map (or no hash)                                   U.S. Map
  *   #/trends                                             County Trends with the defaults
  *   #/trends?counties=04019,04013&start=2021-01-03&end=2022-06-26
+ *   #/waves                                              Arizona Waves
+ *   #/density                                            Population Density
  * `counties` absent = the defaults; `counties=` (empty) = nothing selected. Dates absent = data range.
  */
 export type Route =
   | { tab: "map" }
+  | { tab: "waves" }
+  | { tab: "density" }
   | { tab: "trends"; counties: string[] | null; start: string | null; end: string | null };
 
 export const MAX_COUNTIES = 8;
@@ -19,6 +23,8 @@ export const isISODate = (v: string) => ISO.test(v) && !Number.isNaN(Date.parse(
 
 export function parseRoute(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#/, "").split("?");
+  if (path === "/waves") return { tab: "waves" };
+  if (path === "/density") return { tab: "density" };
   if (path !== "/trends") return { tab: "map" };
   const q = new URLSearchParams(query);
   const raw = q.get("counties");
@@ -34,7 +40,7 @@ export function parseRoute(hash: string): Route {
 }
 
 export function formatRoute(r: Route): string {
-  if (r.tab === "map") return "#/map";
+  if (r.tab !== "trends") return `#/${r.tab}`;
   const q: string[] = [];
   if (r.counties) q.push(`counties=${r.counties.map(encodeURIComponent).join(",")}`);
   if (r.start) q.push(`start=${encodeURIComponent(r.start)}`);

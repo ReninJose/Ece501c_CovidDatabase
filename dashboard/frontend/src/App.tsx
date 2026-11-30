@@ -5,6 +5,8 @@ import { buildFrames, useTimeline } from "./useTimeline";
 import { formatRoute, useRoute } from "./route";
 import CountyTrends from "./views/CountyTrends";
 import DateField from "./views/DateField";
+import ArizonaWaves from "./views/ArizonaWaves";
+import DensityView from "./views/DensityChart";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
@@ -14,6 +16,12 @@ const coverageDate = new Intl.DateTimeFormat("en-US", {
 });
 /** "2020-11-11" -> "November 11, 2020", the same wording as the coverage panel, for notices and announcements. */
 const longDate = (iso: string) => coverageDate.format(new Date(iso));
+
+const SUBTITLES: Record<"trends" | "waves" | "density", string> = {
+  trends: "Weekly net reported cases per 100,000 residents, by county.",
+  waves: "Arizona counties across four fixed waves, net reported cases per 100,000.",
+  density: "Population density and net reported cases per 100,000, December 31, 2020 to December 26, 2021.",
+};
 
 function Coverage({ s }: { s: Snapshot }) {
   const sc = s.meta.snapshot_coverage;
@@ -169,9 +177,9 @@ export default function App() {
         <div>
           <h1>COVID-19 by U.S. county</h1>
           <p className="muted">
-            {onMap
+            {route.tab === "map"
               ? `Cumulative reported deaths per 100,000, ${meta?.scope ?? "50 states + DC"}.`
-              : "Weekly net reported cases per 100,000 residents, by county."}{" "}
+              : SUBTITLES[route.tab]}{" "}
             Source: New York Times, U.S. Census Bureau.
           </p>
         </div>
@@ -193,13 +201,25 @@ export default function App() {
       </header>
       <nav className="tabs" aria-label="Views">
         <a href="#/map" className="tab" aria-current={onMap ? "page" : undefined}>U.S. Map</a>
-        <a href={trendsHref} className="tab" aria-current={!onMap ? "page" : undefined}>County Trends</a>
+        <a href={trendsHref} className="tab" aria-current={route.tab === "trends" ? "page" : undefined}>County Trends</a>
+        <a href="#/waves" className="tab" aria-current={route.tab === "waves" ? "page" : undefined}>Arizona Waves</a>
+        <a href="#/density" className="tab" aria-current={route.tab === "density" ? "page" : undefined}>Population Density</a>
       </nav>
 
       <div className="views">
       {route.tab === "trends" && (
         <main className="trends-main">
-          <CountyTrends route={route} navigate={navigate} active={!onMap} />
+          <CountyTrends route={route} navigate={navigate} active />
+        </main>
+      )}
+      {route.tab === "waves" && (
+        <main className="trends-main">
+          <ArizonaWaves />
+        </main>
+      )}
+      {route.tab === "density" && (
+        <main className="trends-main">
+          <DensityView active />
         </main>
       )}
       {/* Off-stage rather than display:none: a hidden map would be resized to 0x0, and MapLibre

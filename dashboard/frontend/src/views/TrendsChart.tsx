@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { TrendWeek } from "../api";
 import { SERIES_DARK, SERIES_LIGHT } from "./seriesColors";
+import { css, loadPlotly, useDarkMode } from "./chartUtils";
 
 export interface ChartSeries {
   fips: string;
@@ -8,26 +9,6 @@ export interface ChartSeries {
   slot: number; // 0-7
   weeks: TrendWeek[];
 }
-
-type Plotly = (typeof import("plotly.js-basic-dist-min"))["default"];
-let plotlyPromise: Promise<Plotly> | null = null;
-// Loaded on first use, so the map tab's bundle does not include Plotly.
-const loadPlotly = () => (plotlyPromise ??= import("plotly.js-basic-dist-min").then((m) => m.default));
-
-const dark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-function useDarkMode() {
-  const [isDark, setDark] = useState(dark);
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = () => setDark(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return isDark;
-}
-
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 interface Props {
   series: ChartSeries[];

@@ -1,16 +1,20 @@
 # COVID dashboard
 
-A read-only dashboard for `database/covid.db`, with two tabs:
+A read-only dashboard for `database/covid.db`, with four tabs:
 
 - **U.S. Map** (`#/map`): a county choropleth of cumulative reported COVID-19 deaths per 100,000 for each
   county area in the 50 states and DC, on one date, with Alaska and Hawaii insets and timeline playback.
 - **County Trends** (`#/trends`): weekly net reported cases per 100,000 residents for up to eight counties,
   as a line chart with a summary table.
+- **Arizona Waves** (`#/waves`): the report's four fixed Arizona windows (Analysis 2) as a 15 × 4 heatmap.
+- **Population Density** (`#/density`): the report's density comparison, December 31, 2020 to December 26, 2021
+  (Analysis 3), as a scatter plot on a log-scale density axis.
 
 - `backend/`: FastAPI API. It opens the database with `mode=ro` and `PRAGMA query_only=ON`, so it cannot write to it.
 - `frontend/`: React + TypeScript + Vite, with MapLibre GL JS for the map and Plotly
-  (`plotly.js-basic-dist-min` 4.3.0) for the trends chart. Plotly is a separate chunk, loaded only when
-  County Trends is opened.
+  (`plotly.js-basic-dist-min` 4.3.0) for the trends and density charts. Plotly is a separate chunk, loaded
+  only when one of those charts is opened. The Arizona Waves heatmap is an HTML table of buttons (the basic
+  Plotly build has no heatmap trace), so hover, tap and keyboard all select a cell.
 
 ## Requirements
 
@@ -47,7 +51,7 @@ Other scripts: `npm run typecheck` and `npm run build` (writes `dist/`).
 API tests (standard library only), with the API running, from the project root:
 
 ```bash
-python -m unittest dashboard.backend.test_trends -v   # TRENDS_API=http://127.0.0.1:8001 for another port
+python -m unittest dashboard.backend.test_trends dashboard.backend.test_analyses -v   # TRENDS_API=http://127.0.0.1:8001 for another port
 ```
 
 ## API
@@ -135,6 +139,30 @@ The 2021-06-06 week is a downward revision: cumulative cases went from 116,874 (
 For example, Pima's first row is 2020-03-09, so the week ending 2020-03-08 is `no_end_row` and the week ending
 2020-03-15 is `no_start_row` (there is no row on 2020-03-08). The database has no NULL `cases` and no missing
 population, so the last two statuses are covered only by a unit test.
+
+### `GET /api/waves`
+
+Report Analysis 2. Runs `report/sql/a2_windows.sql` and `report/sql/a2_county_ranks.sql` unchanged (read from
+`report/sql/`, not copied), once at startup.
+
+- `windows`: the four windows (`label`, `t0`, `t1`, `duration_days`), with Arizona pooled rates.
+- `counties`: the 15 Arizona counties, each with one entry per wave: `net_cases`, `rate_per_100k`
+  (net reported cases per 100,000 over the **full window**), `avg_weekly_rate` (`rate_per_100k × 7 / days`),
+  `rank` (within that wave, 1 = highest) and `rank_change` (previous wave's rank − this rank; `null` for W1).
+
+The windows run 70 to 203 days, so only the weekly rate compares across windows. Within one wave both rates give
+the same ranking.
+
+### `GET /api/density`
+
+Report Analysis 3. Runs `report/sql/a3_density.sql` and `report/sql/a3_coverage.sql` unchanged, once at startup.
+
+- `points`: the 3,124 eligible counties (`density` = people per km², April 2020; `rate_per_100k`; `arizona`).
+- `coverage`: `{"eligible": 3124, "denominator": 3144}`.
+- `excluded`: the 20 county areas without case rows on both dates, with a reason (9 Connecticut planning
+  regions, the 5 New York City boroughs, 6 Alaska areas).
+- `spearman_rho` and density `quintiles`, computed the same way as `report/analysis/run_analyses.py`
+  (average ranks for ties; equal-count quintiles by density).
 
 ### `GET /api/counties`
 
@@ -238,7 +266,9 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
   - It is not hidden with `display: none`: MapLibre would resize a hidden map to 0×0, which changes its zoom.
   - Every element inside the off-stage map is forced hidden. MapLibre's expanded attribution sets
     `visibility: visible`, which would otherwise show through over County Trends.
-- Opening `#/trends` directly does not load the map or its data until the U.S. Map tab is opened.
+- Opening `#/trends`, `#/waves` or `#/density` directly does not load the map or its data until the U.S. Map tab is opened.
+- The same holds for Arizona Waves and Population Density: the map stays mounted off-stage, and the County
+  Trends tab link keeps its last filters. Their data is fetched once per page load.
 - Escape unpins a county only while the map is shown.
 
 ## Data sources
@@ -374,3 +404,28 @@ Checked on the dev server (5173) against the API on 8000, logging every `/api/` 
 - **Playback:** a partial year keeps playing and survives later frames; completing it pauses playback (Resume)
   and loads that date; no frames follow.
 - **County Trends:** a partial start year sends no `/api/trends` request; the complete year sends one.
+
+## Arizona Waves and Population Density verification (2026-11-30)
+
+**API** (`python -m unittest dashboard.backend.test_analyses`, 13 tests, all pass; `test_trends` still passes):
+
+- All 60 county-wave cells match `report/results/a2_county_ranks.csv` exactly (population, net cases, full-window
+  rate, average weekly rate, rank, rank change); the 4 windows match `a2_windows.csv` and `summary.json`.
+- Ranks are 1–15 within each wave, and the weekly rate equals the full-window rate × 7 / days.
+- 3,124 density points match `a3_density.csv` exactly; coverage 3,124 of 3,144 matches `a3_coverage.csv`; the
+  15 Arizona points match `summary.json`; the excluded set is exactly the 20 FIPS listed in `report/main.tex`;
+  Spearman ρ and the quintiles match `summary.json`.
+
+**Browser** (production build, headless Chromium, no console errors):
+
+- Desktop 1440 px: hover, click and keyboard focus fill the details card (Yuma W1: 359 per week, 5,740 over
+  112 days, rank 1; Santa Cruz W4: 1,307 per week, rank 1, up 13). The density x axis is log scale (0.01 to
+  10,000), with 3,109 + 15 points.
+- Mobile 375 px: no horizontal page scroll; cells 57 × 44 px; tabs wrap to two rows with 44 px targets; a tapped
+  cell's card stays at the bottom of the screen; the excluded-area list expands.
+- Dark mode: the heatmap ramp is reversed so 0 recedes into the surface, cell text switches to the ink with more
+  contrast, and the chart uses the theme's surface and text colours.
+- Tab state: after a date (2021-06-15), two zoom steps and a pinned county, visiting County Trends (filters
+  changed), Arizona Waves and Population Density and returning left the date, `data-zoom`, `data-bounds`,
+  `data-pinned` and the popup unchanged, also after Back/Forward. The County Trends link restored its
+  filters. Playback paused on leaving the map.

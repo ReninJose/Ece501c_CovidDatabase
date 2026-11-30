@@ -17,6 +17,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Response
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "database" / "covid.db"
 BACKEND = Path(__file__).resolve().parent
 SQL_DIR = BACKEND / "sql"
+REPORT_SQL_DIR = ROOT / "report" / "sql"  # Analyses 2-3 run the report's own queries, read-only
 POINTS_PATH = BACKEND / "data" / "county_points.geojson"
 BOUNDARIES_PATH = BACKEND / "data" / "county_boundaries.geojson"
 
@@ -52,6 +54,10 @@ def connect():
 
 def sql(name):
     return (SQL_DIR / name).read_text()
+
+
+def report_sql(name):
+    return (REPORT_SQL_DIR / name).read_text()
 
 
 # --------------------------------------------------------------------------- points
@@ -216,6 +222,13 @@ async def lifespan(_app):
                  len(b["invalid_geoid"]), len(b["invalid_geometry"]))
     else:
         log.warning("Boundary coverage unverified (%s): the map cannot colour counties", b["reason"])
+
+    STATE["waves"] = build_waves()
+    STATE["density"] = build_density()
+    d = STATE["density"]
+    log.info("Arizona waves: %d windows, %d counties. Density: %d of %d county areas, Spearman rho %.6f",
+             len(STATE["waves"]["windows"]), len(STATE["waves"]["counties"]),
+             d["coverage"]["eligible"], d["coverage"]["denominator"], d["spearman_rho"])
     yield
     STATE.clear()
 
@@ -438,3 +451,90 @@ def trends(
                  "definition": TREND_DEFINITION, "max_counties": MAX_TREND_COUNTIES},
         "series": list(series.values()),
     }
+
+
+# --------------------------------------------------------------------------- Analyses 2 and 3
+# Both run the report's SQL files unchanged (report/sql/), so the dashboard and report cannot drift.
+# The database is read-only, so the results are computed once at startup.
+def query_report(name):
+    with closing(connect()) as conn:
+        return [dict(r) for r in conn.execute(report_sql(name))]
+
+
+def build_waves():
+    """Analysis 2: four fixed Arizona windows; county rates and ranks (a2_windows.sql, a2_county_ranks.sql)."""
+    windows = query_report("a2_windows.sql")
+    counties = {}
+    for r in query_report("a2_county_ranks.sql"):
+        c = counties.setdefault(r["county_fips"], {"fips": "04" + r["county_fips"], "name": r["county_name"],
+                                                  "population": r["population"], "waves": []})
+        c["waves"].append({k: r[k] for k in ("wave", "label", "net_cases", "rate_per_100k",
+                                             "avg_weekly_rate", "rank", "rank_change")})
+    for c in counties.values():
+        c["waves"].sort(key=lambda w: w["wave"])
+    return {
+        "windows": windows,
+        "counties": sorted(counties.values(), key=lambda c: c["name"]),
+        "meta": {
+            "population_date": POPULATION_DATE,
+            "definitions": {
+                "rate_per_100k": "(C(t1) - C(t0)) * 100000 / population: net reported cases over the full window",
+                "avg_weekly_rate": "rate_per_100k * 7 / window length in days",
+                "rank": "Within one window: 1 = highest full-window rate among the 15 Arizona counties",
+            },
+            "sql": ["report/sql/a2_windows.sql", "report/sql/a2_county_ranks.sql"],
+        },
+    }
+
+
+def rankdata(x):
+    """Average ranks for ties; the same method as report/analysis/run_analyses.py."""
+    order = np.argsort(x, kind="mergesort")
+    ranks = np.empty(len(x))
+    ranks[order] = np.arange(1, len(x) + 1)
+    for v in np.unique(x):
+        m = x == v
+        if m.sum() > 1:
+            ranks[m] = ranks[m].mean()
+    return ranks
+
+
+def build_density():
+    """Analysis 3: density vs net reported cases per 100,000, 2020-12-31 to 2021-12-26 (a3_density.sql)."""
+    rows = query_report("a3_density.sql")
+    coverage = query_report("a3_coverage.sql")[0]
+    points = [{"fips": r["state_fips"] + r["county_fips"], "name": r["county_name"], "state": r["state_name"],
+               "population": r["population"], "density": r["population_density"], "net_cases": r["net_cases"],
+               "rate_per_100k": r["rate_per_100k"], "arizona": r["state_fips"] == "04"} for r in rows]
+    dens = np.array([p["density"] for p in points], dtype=float)
+    rate = np.array([p["rate_per_100k"] for p in points], dtype=float)
+    rho = float(np.corrcoef(rankdata(dens), rankdata(rate))[0, 1])
+    quintiles = []
+    for q, g in enumerate(np.array_split(np.argsort(dens, kind="mergesort"), 5), 1):
+        quintiles.append({"q": q, "n": len(g), "density_min": float(dens[g].min()),
+                          "density_max": float(dens[g].max()), "median_rate": float(np.median(rate[g]))})
+    eligible = {p["fips"] for p in points}
+    excluded = [{"fips": c["fips"], "name": c["name"], "state": c["state"],
+                 "reason": NO_ROW_REASONS.get(c["fips"][:2], "No case data on both endpoint dates")}
+                for c in STATE["counties"] if c["fips"] not in eligible]
+    return {
+        "points": points,
+        "coverage": {"eligible": coverage["eligible"], "denominator": coverage["denominator"]},
+        "excluded": sorted(excluded, key=lambda c: c["fips"]),
+        "spearman_rho": rho,
+        "quintiles": quintiles,
+        "meta": {"start": "2020-12-31", "end": "2021-12-26", "population_date": POPULATION_DATE,
+                 "scope": SCOPE, "sql": ["report/sql/a3_density.sql", "report/sql/a3_coverage.sql"]},
+    }
+
+
+@app.get("/api/waves")
+def waves():
+    """Arizona waves (report Analysis 2): 4 fixed windows x 15 counties."""
+    return STATE["waves"]
+
+
+@app.get("/api/density")
+def density():
+    """Population density comparison (report Analysis 3)."""
+    return STATE["density"]
