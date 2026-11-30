@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { fetchCounties, fetchHealth, fetchTrends, type CountyOption, type TrendSeries, type Trends } from "../api";
 import { FIPS, isISODate, MAX_COUNTIES, type Route } from "../route";
 import CountySelect, { countyLabel } from "./CountySelect";
+import DateField from "./DateField";
 import { SERIES_DARK, SERIES_LIGHT } from "./seriesColors";
 import type { ChartSeries } from "./TrendsChart";
 
@@ -41,33 +42,6 @@ function useSlots(selected: string[]) {
 }
 
 const isDarkNow = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-/**
- * A date filter. Chrome reports a value on every keystroke while a year is typed (0002, 0020, 0202,
- * 2021), so the field keeps its own draft and only commits a complete date (four-digit year >= 1000)
- * or an empty field. On blur an incomplete draft reverts to the committed value.
- */
-function DateField({ label, value, min, max, disabled, onCommit }: {
-  label: string; value: string; min?: string; max?: string; disabled: boolean; onCommit: (v: string | null) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <label className="date">
-      {label}
-      <input
-        type="date" value={draft} min={min} max={max} disabled={disabled}
-        onChange={(e) => {
-          const v = e.target.value;
-          setDraft(v);
-          if (v === "") onCommit(null);
-          else if (isISODate(v) && Number(v.slice(0, 4)) >= 1000) onCommit(v);
-        }}
-        onBlur={() => setDraft(value)}
-      />
-    </label>
-  );
-}
 
 function Summary({ series, labels }: { series: TrendSeries[]; labels: Map<string, string> }) {
   return (

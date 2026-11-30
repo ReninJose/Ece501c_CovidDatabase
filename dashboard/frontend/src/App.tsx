@@ -4,6 +4,7 @@ import USMap, { BINS, NO_DATA_FILL, type BasemapState } from "./views/USMap";
 import { buildFrames, useTimeline } from "./useTimeline";
 import { formatRoute, useRoute } from "./route";
 import CountyTrends from "./views/CountyTrends";
+import DateField from "./views/DateField";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
@@ -175,16 +176,15 @@ export default function App() {
           </p>
         </div>
         <div className="header-controls" hidden={!onMap}>
-          <label className="date">
-            Date
-            <input
-              type="date"
-              value={pendingDate ?? meta?.date ?? ""}
-              min={meta?.date_range[0]}
-              max={meta?.date_range[1]}
-              onChange={(e) => pickDate(e.target.value)}
-            />
-          </label>
+          {/* Commits only complete dates: typing a year one digit at a time sends no request. Clearing
+              the field does nothing; it shows the loaded date again on blur. */}
+          <DateField
+            label="Date"
+            value={pendingDate ?? meta?.date ?? ""}
+            min={meta?.date_range[0]}
+            max={meta?.date_range[1]}
+            onCommit={(v) => v && pickDate(v)}
+          />
           <button type="button" className="timeline-btn" onClick={togglePlayback} disabled={!frames}>
             {timeline.label}
           </button>

@@ -188,6 +188,10 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
 - **Click or tap** a county to pin its details and outline it in black. The pin stays until you close it (×), press Escape, or click or tap empty map.
 - **View County Trends** in pinned details pauses playback and opens County Trends for that county (see [Map ↔ County Trends](#map--county-trends)).
 - **Changing the date** recolours the counties and updates the pinned details. The map does not move.
+- **Typing a date:** the map loads only once the date is complete and within the data range. While you type a
+  year (0002, 0020, 0202…) or the date is out of range, nothing is requested and the field shows a warning
+  border; leaving the field then restores the loaded date. Calendar picks and arrow-key steps within the range
+  load at once. County Trends' start and end fields work the same way.
 - **Zoom and pan** the main map; **Reset map view** returns all three maps to their starting view.
 - **Alaska and Hawaii insets** (lower left) are fixed views. Hover, click and tap work in them as on the main map. Alaska and Hawaii are also on the main map if you pan there.
 
@@ -198,6 +202,7 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
 - **Pause** stops on the current frame; **Resume** continues from the next frame after the date on screen, including a date you picked by hand.
 - Frames come from `/api/snapshot`, one request at a time: the next frame is fetched while the current one is shown. A slow request holds the current frame (no blank map, no catch-up); a failed one pauses playback with a notice, and Resume retries it.
 - Picking a date cancels any pending frame, and Play cancels a pending manual date, so a late response never replaces what you chose.
+  A date typed during playback pauses it once the date is complete; a partial year does not pause playback, and frames do not overwrite it.
 - The camera, legend and ranges never change; the pinned county's details update with each frame. Fills switch instantly (MapLibre does not animate feature-state colour changes), so reduced-motion settings need no special handling.
 
 ## County Trends
@@ -354,3 +359,18 @@ made that narrow):
     and tooltip text 15.3:1.
   - At 390 px the table headers wrap to at most three lines and stay aligned with their values.
 - **Not checked:** the tooltip on a real touch screen. On mobile it was checked with mouse hover only.
+
+## Map date input verification (2026-11-29)
+
+Checked on the dev server (5173) against the API on 8000, logging every `/api/` request:
+
+- **Typed year:** 0002, 0020 and 0202 send nothing and stay in the field; 2021 sends one `/api/snapshot`
+  request and loads March 23, 2021.
+- **Typing over a complete year:** "19" over 2021 shifts the year to 2119. That is held (no request, warning
+  border) and restored to 2021 when the field loses focus. Before the fix it requested 2119 and showed a 422 notice.
+- **Arrow keys:** month Up loads the next month; a year step past 2023-03-23 is held, steps in range load.
+- **Calendar:** a picked date (one complete value, as the native picker sends) loads at once. The native picker
+  itself cannot be clicked from the test browser, so its input event was dispatched directly.
+- **Playback:** a partial year keeps playing and survives later frames; completing it pauses playback (Resume)
+  and loads that date; no frames follow.
+- **County Trends:** a partial start year sends no `/api/trends` request; the complete year sends one.
