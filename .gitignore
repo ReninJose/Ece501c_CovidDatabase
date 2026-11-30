@@ -222,3 +222,6 @@ __marimo__/
 # SQLite database files
 *.db
 database/covid.db
+
+# Dashboard frontend (dist/ is already ignored above)
+dashboard/frontend/node_modules/
