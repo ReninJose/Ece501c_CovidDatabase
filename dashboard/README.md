@@ -109,11 +109,11 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
 
 - **Colours:** deaths per 100,000, with the same five ranges on every date. Ranges include the lower bound and exclude the upper bound.
 
-  | Range | 0–<250 | 250–<400 | 400–<550 | 550–<700 | 700+ | No data |
+  | Range | 0–<250 | 250–<400 | 400–<550 | 550–<700 | 700+ | Rate unavailable |
   |---|---|---|---|---|---|---|
   | Fill | `#f1d277` | `#eca94f` | `#de7337` | `#bd3a2b` | `#86141e` | `#a6a6a6` |
 
-  A reported 0 uses the lightest gold. Gray means no data, never zero.
+  Gray (Rate unavailable) indicates a missing record or a missing value needed to calculate the rate. A reported rate of zero appears in the lightest gold.
 - **Hover** (mouse) over a county to outline it and show its details.
 - **Click or tap** a county to pin its details and outline it in black. The pin stays until you close it (×), press Escape, or click or tap empty map.
 - **Changing the date** recolours the counties and updates the pinned details. The map does not move.
