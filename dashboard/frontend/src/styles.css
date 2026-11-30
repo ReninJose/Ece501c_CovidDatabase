@@ -74,7 +74,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .app { display: flex; flex-direction: column; height: 100vh; }
 .header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-5); padding: var(--space-4) var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 /* Date picker and timeline button: one row, wrapping below each other on narrow screens. */
-.header-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.header-controls {
+  --date-label-height: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-inline-size: 100%;
+}
+.header-controls > .date { line-height: var(--date-label-height); }
+.header-controls .date-range-message { inline-size: 0; min-inline-size: 100%; }
+.header-controls > .timeline-btn { margin-block-start: calc(var(--date-label-height) + var(--space-1)); }
 .timeline-btn {
   min-width: 120px; min-height: 30px; padding: var(--space-1) var(--space-3);
   font: inherit; font-size: 14px; font-weight: 500; color: var(--text); background: var(--surface);
@@ -87,6 +97,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .date input { font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 /* A typed date that is not complete or outside the data range: kept as a draft, never sent. */
 .date input[aria-invalid="true"] { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.date-range-message { max-inline-size: 18ch; color: var(--warn); font-size: 12px; }
 
 /* ---- Tabs: links (each tab has its own URL), the current one underlined ---- */
 .tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); }

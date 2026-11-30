@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { isISODate } from "../route";
 
 /** A real calendar date with a four-digit year (>= 1000): what a user means once they finish typing. */
 export const isCompleteDate = (v: string) => isISODate(v) && Number(v.slice(0, 4)) >= 1000;
+
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
 interface Props {
   label: string;
@@ -26,6 +28,7 @@ interface Props {
  * user is typing.
  */
 export default function DateField({ label, value, min, max, disabled, onCommit }: Props) {
+  const hintId = useId();
   const [draft, setDraft] = useState(value);
   const focused = useRef(false);
   const committable = (v: string) => isCompleteDate(v) && (!min || v >= min) && (!max || v <= max);
@@ -33,13 +36,20 @@ export default function DateField({ label, value, min, max, disabled, onCommit }
     setDraft((d) => (focused.current && !committable(d) ? d : value));
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new value resets the draft
   const invalid = draft !== "" && !committable(draft);
+  const rangeMessage = isCompleteDate(draft)
+    ? max && draft > max
+      ? `Latest available date is ${dateFormat.format(new Date(max))}.`
+      : min && draft < min
+        ? `Earliest available date is ${dateFormat.format(new Date(min))}.`
+        : null
+    : null;
   return (
     <label className="date">
       {label}
       <input
         type="date" value={draft} min={min} max={max} disabled={disabled}
         aria-invalid={invalid || undefined}
-        title={invalid && min && max ? `Enter a date from ${min} to ${max}` : undefined}
+        aria-describedby={rangeMessage ? hintId : undefined}
         onChange={(e) => {
           const v = e.target.value;
           setDraft(v);
@@ -52,6 +62,7 @@ export default function DateField({ label, value, min, max, disabled, onCommit }
           setDraft(value);
         }}
       />
+      {rangeMessage && <span id={hintId} className="date-range-message" role="status">{rangeMessage}</span>}
     </label>
   );
 }
