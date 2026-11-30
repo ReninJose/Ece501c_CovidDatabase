@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AttributionControl,
   Map as MapLibreMap,
@@ -158,7 +158,9 @@ export default function USMap({ snapshot, onBasemap, notices }: Props) {
   const pin = (v: View, boundary: BoundaryProperties, lngLat: LngLat) => {
     unpin();
     const popup = new Popup({
-      closeButton: true, closeOnClick: false, offset: 10, className: "pinned",
+      // focusAfterOpen: MapLibre would otherwise move keyboard focus to the close button on every
+      // setHTML, so each timeline frame would pull focus away from the Pause button.
+      closeButton: true, closeOnClick: false, focusAfterOpen: false, offset: 10, className: "pinned",
       maxWidth: v.inset ? "220px" : "280px", ...(v.anchor ? { anchor: v.anchor } : {}),
     })
       .setLngLat(lngLat)
@@ -332,7 +334,8 @@ export default function USMap({ snapshot, onBasemap, notices }: Props) {
   }, []);
 
   // New date: rewrite fills and the pinned details in place. The camera is never touched.
-  useEffect(() => {
+  // A layout effect, so the pinned values change in the same paint as the date label.
+  useLayoutEffect(() => {
     if (!snapshot) return;
     byFips.current = new globalThis.Map(snapshot.features.map((f) => [f.properties.fips, f.properties]));
     for (const v of views.current) if (v.ready) applyRates(v);

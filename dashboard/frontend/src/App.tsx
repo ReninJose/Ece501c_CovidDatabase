@@ -1,8 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchSnapshot, type Snapshot } from "./api";
 import USMap, { BINS, NO_DATA_FILL, type BasemapState } from "./views/USMap";
+import { buildFrames, useTimeline } from "./useTimeline";
 
 const n = (x: number) => x.toLocaleString("en-US");
+
+const coverageDate = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+  timeZone: "UTC",
+});
+/** "2020-11-11" -> "November 11, 2020", the same wording as the coverage panel, for notices and announcements. */
+const longDate = (iso: string) => coverageDate.format(new Date(iso));
 
 function Coverage({ s }: { s: Snapshot }) {
   const sc = s.meta.snapshot_coverage;
@@ -13,7 +21,7 @@ function Coverage({ s }: { s: Snapshot }) {
         <p className="stat">
           <strong>{n(sc.with_row)} of {n(sc.county_areas)}</strong> county areas have COVID-19 data for this date.
         </p>
-        <p className="muted small">Showing data for <time dateTime={s.meta.date}>{s.meta.date}</time></p>
+        <p className="muted small">Showing data for <strong><time dateTime={s.meta.date}>{longDate(s.meta.date)}</time></strong></p>
       </div>
       {sc.without_row > 0 && (
         <details>
@@ -50,42 +58,82 @@ function Legend() {
         ))}
         <li>
           <span className="swatch" style={{ background: NO_DATA_FILL }} />
-          No data (not zero)
+          Rate unavailable
         </li>
       </ul>
       <p className="muted small">
-        Cumulative reported deaths ÷ April 2020 population × 100,000. A reported 0 uses the lightest gold.
+        Total deaths reported through the selected date, per 100,000 residents using April 2020 population.
       </p>
     </section>
   );
 }
 
 export default function App() {
-  const [date, setDate] = useState<string | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Date picked by hand whose snapshot is still loading; the map keeps showing `snapshot` meanwhile.
+  const [pendingDate, setPendingDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [basemap, setBasemap] = useState<BasemapState>("loading");
+  const manual = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const cancelManual = () => {
+    manual.current?.abort();
+    manual.current = null;
+    setPendingDate(null);
+    setLoading(false);
+  };
+
+  // Manual load (first load, or a picked date). A newer pick or Play aborts it, so it cannot land late.
+  const loadDate = (date?: string) => {
+    manual.current?.abort();
     const ctrl = new AbortController();
+    manual.current = ctrl;
+    setPendingDate(date ?? null);
     setLoading(true);
     setError(null);
     fetchSnapshot(date, ctrl.signal)
       .then((data) => {
-        if (!ctrl.signal.aborted) setSnapshot(data);
+        if (manual.current === ctrl) setSnapshot(data);
       })
       .catch((e: unknown) => {
-        if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        if (manual.current === ctrl) setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (!ctrl.signal.aborted) setLoading(false);
+        if (manual.current !== ctrl) return;
+        manual.current = null;
+        setPendingDate(null);
+        setLoading(false);
       });
-    return () => ctrl.abort();
-  }, [date]);
+  };
+
+  useEffect(() => {
+    loadDate();
+    return () => manual.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [first, last] = snapshot?.meta.date_range ?? [];
+  const frames = useMemo(() => (first && last ? buildFrames(first, last) : null), [first, last]);
+  const timeline = useTimeline(frames, snapshot?.meta.date, setSnapshot);
+
+  const pickDate = (value: string) => {
+    if (!value) return;
+    timeline.interrupt();
+    loadDate(value);
+  };
+  const togglePlayback = () => {
+    cancelManual();
+    setError(null);
+    timeline.toggle();
+  };
 
   const meta = snapshot?.meta;
   const unplotted = snapshot ? unplottedWithData(snapshot) : 0;
+  const announce =
+    timeline.phase === "paused" && meta ? `Timeline paused on ${longDate(meta.date)}.`
+    : timeline.phase === "ended" && meta ? `Timeline ended on ${longDate(meta.date)}.`
+    : "";
 
   return (
     <div className="app">
@@ -96,16 +144,22 @@ export default function App() {
             Cumulative reported deaths per 100,000, {meta?.scope ?? "50 states + DC"}. Source: New York Times, U.S. Census Bureau.
           </p>
         </div>
-        <label className="date">
-          Date
-          <input
-            type="date"
-            value={date ?? meta?.date ?? ""}
-            min={meta?.date_range[0]}
-            max={meta?.date_range[1]}
-            onChange={(e) => e.target.value && setDate(e.target.value)}
-          />
-        </label>
+        <div className="header-controls">
+          <label className="date">
+            Date
+            <input
+              type="date"
+              value={pendingDate ?? meta?.date ?? ""}
+              min={meta?.date_range[0]}
+              max={meta?.date_range[1]}
+              onChange={(e) => pickDate(e.target.value)}
+            />
+          </label>
+          <button type="button" className="timeline-btn" onClick={togglePlayback} disabled={!frames}>
+            {timeline.label}
+          </button>
+          <span className="sr-only" aria-live="polite">{announce}</span>
+        </div>
       </header>
 
       <main className="layout">
@@ -115,7 +169,16 @@ export default function App() {
             onBasemap={setBasemap}
             notices={
               <>
-                {loading && <p className="map-notice" role="status">Loading…</p>}
+                {loading && (
+                  <p className="map-notice" role="status">
+                    {pendingDate && meta ? `Loading ${longDate(pendingDate)}. The map currently shows ${longDate(meta.date)}.` : "Loading…"}
+                  </p>
+                )}
+                {timeline.failedDate && (
+                  <p className="map-notice warn" role="alert">
+                    Playback paused: couldn’t load {longDate(timeline.failedDate)}.{meta && ` The map currently shows ${longDate(meta.date)}.`}
+                  </p>
+                )}
                 {error && (
                   <p className="map-notice warn" role="alert">
                     Could not load the snapshot ({error}).

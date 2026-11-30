@@ -120,6 +120,15 @@ FIPS codes are always text: `state_fips || county_fips` in SQL, and GEOID read a
 - **Zoom and pan** the main map; **Reset map view** returns all three maps to their starting view.
 - **Alaska and Hawaii insets** (lower left) are fixed views. Hover, click and tap work in them as on the main map. Alaska and Hawaii are also on the main map if you pan there.
 
+## Timeline
+
+**Play timeline** (next to the date picker) steps through 39 monthly frames: the first date in the data (2020-01-21), then the 23rd of each month through the last date (2023-03-23). A frame is shown every 850 ms, so a run takes about 33 s; the last frame stays on screen and the button becomes **Replay**.
+
+- **Pause** stops on the current frame; **Resume** continues from the next frame after the date on screen, including a date you picked by hand.
+- Frames come from `/api/snapshot`, one request at a time: the next frame is fetched while the current one is shown. A slow request holds the current frame (no blank map, no catch-up); a failed one pauses playback with a notice, and Resume retries it.
+- Picking a date cancels any pending frame, and Play cancels a pending manual date, so a late response never replaces what you chose.
+- The camera, legend and ranges never change; the pinned county's details update with each frame. Fills switch instantly (MapLibre does not animate feature-state colour changes), so reduced-motion settings need no special handling.
+
 ## Data sources
 
 - **COVID-19:** New York Times `us-counties`, loaded by `load.py`.
