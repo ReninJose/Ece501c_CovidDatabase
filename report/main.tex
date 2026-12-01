@@ -1,0 +1,564 @@
+\documentclass{article}
+
+% The bundled NeurIPS style uses preprint mode to display the author names.
+\usepackage[preprint]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,calc}
+
+\newcommand{\partialyear}{2023 (partial, through March 23)}
+
+
+\title{County-Level Reported COVID-19 Cases in the United States:\\
+A SQLite Database, Coverage Audit, and Three Case Analyses}
+
+\author{%
+  Nhi Nguyen \And Renin Kingsly Jose \And George Stefanakis
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We integrated cumulative COVID-19 reports from The New York Times with Census
+population and land area in SQLite. The database contains 3{,}472{,}385
+daily observations for 3{,}202 counties and county equivalents. A coverage
+audit identified 3{,}124 of 3{,}144 areas with case data in the 50 states and
+Washington, DC. Weekly reported case rates in Pima, Maricopa, and Coconino
+counties peaked in January 2022. The highest ranked Arizona county differed
+across all four selected waves. Across the 3{,}124 eligible areas, population
+density had a weak association with case rates over a common 360-day period
+(Spearman $\rho=0.077$). For a query retrieving Arizona's 2021 observations,
+an experimental index on state and date replaced a scan of the existing
+primary key index with a targeted search. The median runtime over 21 runs
+per configuration fell from 230.0~ms to 5.67~ms, with identical results.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+County case counts are useful for comparing the timing and magnitude of
+reported COVID-19 waves, provided that the geographic units, observation
+dates, and population denominators are comparable. This project uses a
+relational database to make those conditions explicit. We study weekly peaks
+in three Arizona counties, changes in county rankings across selected
+Arizona waves, and the association between population density and reported
+case rates across covered counties in the 50 states and Washington, DC.
+We also measure the effect of a secondary index on one state and date query.
+
+The database retains Puerto Rico, while the comparative analyses use the
+50 states and Washington, DC. Rates use the April 2020 population throughout.
+The final observation date is March 23, 2023, so 2023 coverage is partial.
+
+\section{Database design}
+\label{sec:design}
+% =====================================================================
+\paragraph{Requirements.}
+The database must identify each county within its state, retain one cumulative
+case and death record per county per reporting date, and support population
+snapshots at a separate date grain. It must preserve leading zeros in
+geographic identifiers and distinguish unavailable counts from zero.
+The SQL workflow must support comparisons over common dates and make the
+number of eligible counties visible.
+
+\paragraph{Entity relationship model and relational schema.}
+Figure~\ref{fig:er} shows the four relations in \texttt{database/DDL.sql}.
+The state FIPS code identifies a state. The pair
+(\texttt{county\_fips}, \texttt{state\_fips}) identifies a county because
+the three digit county code can recur in different states. Each observation
+relation extends that pair with \texttt{date}. The loader writes
+zero-padded text FIPS codes and dates in \texttt{YYYY-MM-DD} form.
+The date columns are declared \texttt{DATETIME} in the DDL.
+
+\paragraph{Normalization.}
+State abbreviations depend on the state key, while county names and land area
+depend on the full county key. Storing these facts in separate relations
+avoids repeating them across daily observations. Keeping demographics
+separate from case counts also avoids mixing snapshot and daily record grains.
+The loader stores population density as a derived value: it divides population
+by land area and rounds to three decimals. A change to either input would
+require updating the stored density. The density analysis reads that stored
+value.
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  ent/.style={draw, rounded corners=2pt, inner sep=2pt, font=\scriptsize},
+  card/.style={font=\scriptsize, fill=white, inner sep=1pt},
+  node distance=1.2cm and 1.0cm]
+  \node[ent] (states) {\begin{tabular}{@{}l@{}}\textbf{states}\\ \hline
+    \underline{state\_fips} \textit{VARCHAR}\\
+    state\_name \textit{VARCHAR}\end{tabular}};
+  \node[ent, right=of states] (counties) {\begin{tabular}{@{}l@{}}\textbf{counties}\\ \hline
+    \underline{county\_fips} \textit{VARCHAR}\\
+    \underline{state\_fips} \textit{VARCHAR} (FK)\\
+    county\_name \textit{VARCHAR}\\
+    area\_sq\_km \textit{FLOAT}\end{tabular}};
+  \node[ent, above right=0.1cm and 1.0cm of counties] (demo) {\begin{tabular}{@{}l@{}}\textbf{county\_demographic}\\ \hline
+    \underline{county\_fips} (FK)\\
+    \underline{state\_fips} (FK)\\
+    \underline{date} \textit{DATETIME}\\
+    population \textit{INTEGER}\\
+    population\_density \textit{FLOAT}\end{tabular}};
+  \node[ent, below right=0.1cm and 1.0cm of counties] (covid) {\begin{tabular}{@{}l@{}}\textbf{covid}\\ \hline
+    \underline{county\_fips} (FK)\\
+    \underline{state\_fips} (FK)\\
+    \underline{date} \textit{DATETIME}\\
+    cases \textit{INTEGER} (cumulative)\\
+    deaths \textit{INTEGER} (cumulative)\end{tabular}};
+
+  \draw (states.east) -- node[card, pos=0.15, above]{1} node[card, pos=0.85, above]{N} (counties.west);
+  \draw (counties.east) -- node[card, pos=0.15, above]{1} node[card, pos=0.85, above]{N} (demo.west);
+  \draw (counties.east) -- node[card, pos=0.15, below]{1} node[card, pos=0.85, below]{N} (covid.west);
+\end{tikzpicture}%
+}
+\caption{Entity--relationship diagram. Underlined attributes form each primary
+key. A state has many counties; a county has one population row per snapshot
+date (currently only 2020-04-01) and one \texttt{covid} row per reported day.
+Foreign keys are enforced (\texttt{PRAGMA foreign\_keys = ON} in
+\texttt{database/connector.py}).}
+\label{fig:er}
+\end{figure}
+
+\paragraph{Implementation.}
+\texttt{extract.py} requests Census population and land area and downloads the
+NYT county CSV files. \texttt{load.py} initializes the schema and loads states
+before counties and demographic snapshots. It filters case observations
+against the stored county keys before insertion. \texttt{load\_all.py}
+orchestrates the April 2020 snapshot and the four annual NYT files, and reports
+excluded source records. The connector enables foreign key enforcement on
+each connection it opens. Users can query the database through SQLite or run
+the supplied Python analysis program to generate the report outputs.
+
+\paragraph{Integrity.} On the current database, \texttt{PRAGMA quick\_check}
+returns \texttt{ok} and \texttt{PRAGMA foreign\_key\_check} returns no rows.
+Stored cumulative case totals are nonnegative and present. Population,
+density, and land area are present for all stored county areas.
+
+% =====================================================================
+\section{Data sources and coverage}
+\label{sec:coverage}
+% =====================================================================
+\paragraph{Sources.}
+\begin{itemize}
+  \item \textbf{Cases and deaths:} NYT county files
+        \texttt{us-counties-2020.csv}--\texttt{us-counties-2023.csv}
+        \citep{nyt2023covid}. Values are cumulative reported totals per county
+        per day.
+  \item \textbf{Population:} Census Population Estimates Program, characteristics
+        dataset, vintage 2023, April 2020 (\texttt{MONTH=4}, \texttt{YEAR=2020})
+        \citep{census2023pep}.
+  \item \textbf{Land area:} Census \texttt{geoinfo} 2025 \texttt{AREALAND},
+        converted from m$^2$ to km$^2$ \citep{census2025geoinfo}. Population
+        density is population divided by land area (people per km$^2$).
+\end{itemize}
+
+\begin{table}[t]
+\caption{Rows per table and \texttt{covid} coverage by year. Every year covers
+the same 3{,}202 counties and county equivalents (all jurisdictions, including Puerto Rico).}
+\label{tab:counts}
+\centering
+\small
+\begin{tabular}{lr}
+\toprule
+Table & Rows \\
+\midrule
+\texttt{states} (50 states, DC, PR) & 52 \\
+\texttt{counties} & 3{,}222 \\
+\texttt{county\_demographic} (date 2020-04-01 only) & 3{,}222 \\
+\texttt{covid} & 3{,}472{,}385 \\
+\bottomrule
+\end{tabular}
+
+\vspace{6pt}
+\begin{tabular}{lrllr}
+\toprule
+Year & Rows & First & Last & Dates \\
+\midrule
+2020 & 872{,}361 & 2020-01-21 & 2020-12-31 & 346 \\
+2021 & 1{,}168{,}730 & 2021-01-01 & 2021-12-31 & 365 \\
+2022 & 1{,}168{,}730 & 2022-01-01 & 2022-12-31 & 365 \\
+\partialyear & 262{,}564 & 2023-01-01 & 2023-03-23 & 82 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Coverage in the 50 states and DC.} Table~\ref{tab:counts} reports the stored row counts and dates. The 51 jurisdictions contain
+3{,}144 counties. Of these, 3{,}124 have case data; all 3{,}124 have observations
+on both 2020-12-31 and 2023-03-23. County series begin on different dates in the source. Eight counties have missing days inside
+their series (Table~\ref{tab:gaps}).
+
+\paragraph{Unmatched counties (20).} These counties are in \texttt{counties} but
+have no \texttt{covid} rows, because the NYT and Census use different geographic
+units:
+\begin{itemize}
+  \item \textbf{Connecticut (all 9).} The Census geography used here represents
+        Connecticut's nine planning regions (FIPS 09110--09190), while the NYT
+        uses the eight former counties. Connecticut therefore has no case data.
+  \item \textbf{New York City (5).} Bronx (36005), Kings (36047), New York
+        (36061), Queens (36081) and Richmond (36085). The NYT reports a single
+        ``New York City'' series without a FIPS code, which the loader skips.
+  \item \textbf{Alaska (6).} Bristol Bay (02060), Lake and Peninsula (02164),
+        Hoonah-Angoon (02105), Yakutat (02282), Chugach (02063) and Copper River
+        (02066). The NYT combines some of these areas and still uses the former
+        Valdez-Cordova code (02261).
+\end{itemize}
+The national analysis excludes these 20 areas. The Arizona comparisons are unaffected.
+
+\begin{table}[t]
+\caption{Counties (50 states and DC) with missing days within their observed
+range. Missing days reduce the number of exact 7-day pairs.}
+\label{tab:gaps}
+\centering
+\small
+\begin{tabular}{llllrr}
+\toprule
+FIPS & County & State & Range & Observed & Days in range \\
+\midrule
+16033 & Clark & ID & 2020-07-19 -- 2023-03-23 & 972 & 978 \\
+16061 & Lewis & ID & 2020-07-06 -- 2023-03-23 & 957 & 991 \\
+31057 & Dundy & NE & 2020-07-17 -- 2023-03-23 & 976 & 980 \\
+31103 & Keya Paha & NE & 2020-08-18 -- 2023-03-23 & 941 & 948 \\
+31165 & Sioux & NE & 2020-06-11 -- 2023-03-23 & 1{,}015 & 1{,}016 \\
+31183 & Wheeler & NE & 2020-07-25 -- 2023-03-23 & 963 & 972 \\
+38047 & Logan & ND & 2020-07-08 -- 2023-03-23 & 986 & 989 \\
+40129 & Roger Mills & OK & 2020-07-10 -- 2023-03-23 & 983 & 987 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Other data limitations.}
+\begin{itemize}
+  \item \textbf{Puerto Rico deaths:} all 82{,}097 Puerto Rico rows have
+        \texttt{NULL} deaths. This does not affect the case analyses, which also
+        exclude Puerto Rico by default.
+  \item \textbf{Decreasing cumulative totals:} cumulative totals sometimes
+        decrease between successive stored observations (38{,}651 case decreases across all jurisdictions).
+        Net changes over a window can therefore be negative; we report them as
+        computed and do not clamp them.
+  \item \textbf{Static population:} rates in every year use April 2020
+        population, so they do not reflect later population change.
+\end{itemize}
+
+% =====================================================================
+\section{Case analyses}
+\label{sec:analyses}
+% =====================================================================
+For county $c$ and date $t$, let $C_{c,t}$ be the cumulative reported cases and
+$P_c$ the April 2020 population. The net reported cases per 100{,}000 residents
+between dates $t_0 < t_1$ is
+\begin{equation}
+  R_c(t_0, t_1) = \frac{C_{c,t_1} - C_{c,t_0}}{P_c} \times 100{,}000 ,
+  \label{eq:rate}
+\end{equation}
+defined only when both endpoint observations are present and $P_c>0$. Missing endpoints
+leave the rate unavailable. Net changes are reported as computed, including any
+negative values. All queries are in \texttt{report/sql/}
+(Section~\ref{sec:repro}).
+
+% ---------------------------------------------------------------------
+\subsection{Analysis 1: COVID waves over time (Pima, Maricopa, Coconino)}
+\label{sec:a1}
+\paragraph{Method.} For Coconino (04005), Maricopa (04013) and Pima (04019), the
+weekly rate for the week ending on Sunday $t$ is $R_c(t-7, t)$, i.e.\ the cases
+reported on days $t-6$ to $t$. Both cumulative observations must exist exactly
+seven calendar days apart (\texttt{a1\_weekly.sql}). The peak week is the week
+with the highest rate (\texttt{a1\_peaks.sql}).
+
+\paragraph{Coverage.} All three counties have complete daily series from their
+first reported case (Coconino 2020-03-18, Maricopa 2020-01-26, Pima
+2020-03-09) to 2023-03-23, with no missing days. This gives 156
+(Coconino), 164 (Maricopa) and 157 (Pima) weekly values, 477 in total; every
+Sunday from each county's first full week onward is included.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/a1_weekly.pdf}
+\caption{Weekly net reported cases per 100{,}000 (April 2020 population) for
+three Arizona counties. Weeks end on Sundays. Gray bands mark the four selected
+Arizona wave windows of Analysis~2; the hatched area is 2023, which is partial
+(data end March 23). Dots mark each county's peak week.}
+\label{fig:a1}
+\end{figure}
+
+\begin{table}[t]
+\caption{Analysis 1: peak week per county. ``Weeks (neg.)'' is the number of
+weekly values and, in parentheses, how many are negative.}
+\label{tab:a1peaks}
+\centering
+\small
+\input{generated/a1_peaks.tex}
+\end{table}
+
+\paragraph{Results.} Figure~\ref{fig:a1} shows that each county's highest weekly rate falls in January 2022,
+inside window W4 (Table~\ref{tab:a1peaks}): Coconino peaked first and highest,
+at 2{,}467.2 per 100{,}000 in the week of 2022-01-10 to 2022-01-16; Maricopa
+(1{,}996.5) and Pima (1{,}754.6) peaked one week later. Coconino and Pima each
+have two weeks with a negative net change, where the cumulative total decreased.
+In the partial 2023 period, Maricopa shows a single week (ending 2023-02-26) of
+564.3 per 100{,}000, well above the weeks around it; we report it as observed and
+do not interpret it.
+
+% ---------------------------------------------------------------------
+\subsection{Analysis 2: Arizona county rankings across four selected waves}
+\label{sec:a2}
+\paragraph{Method.} We use four selected Arizona wave windows
+(Table~\ref{tab:a2windows}). Their endpoints are choices based on the observed
+Arizona weekly series (all 15 counties pooled): the endpoints delimit selected rises in the observed series. The W3 and W4 boundary separates two periods of elevated reporting. W1 and W2 share the endpoint
+2020-09-13, and W3 and W4 share 2021-12-26. The period from 2021-03-21 to
+2021-06-06 (77 days of low weekly rates) lies between W2 and W3 and is not part
+of any window. Every county uses the same $t_0$ and $t_1$. For each window we
+report the duration $t_1 - t_0$ in days, the cumulative net rate
+$R(t_0, t_1)$ from Equation~\eqref{eq:rate}, and the average weekly rate
+$R(t_0,t_1) \times 7 / (t_1 - t_0)$, which allows windows of different length to
+be compared. The statewide estimate pools all eligible counties (total net cases over
+total population). Counties are ranked within each window by $R_c$ (rank 1 =
+highest), and rank changes are compared between consecutive windows
+(\texttt{a2\_windows.sql}, \texttt{a2\_county\_ranks.sql}).
+
+\paragraph{Coverage.} A county is eligible for a window if it has a population
+above 0 and observations on exactly $t_0$ and $t_1$. All 15 of 15 Arizona
+counties are eligible for each window, and all 15 have observations on all six
+endpoint dates, so all 15 are included in the rank comparisons. No county has a
+negative net change in any window.
+
+\begin{table}[t]
+\caption{Analysis 2: the four selected Arizona wave windows. ``Per 100k'' and
+``Avg.\ weekly'' are pooled over all eligible Arizona counties; ``County
+range'' is the lowest and highest county rate per 100{,}000 in the window.}
+\label{tab:a2windows}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{\input{generated/a2_windows.tex}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/a2_heatmap.pdf}
+\caption{Net reported cases per 100{,}000 for each Arizona county (rows) in each
+selected wave window (columns), with the county's rank in that window (\#1 =
+highest). Rows are ordered by mean rank across the four windows.}
+\label{fig:a2}
+\end{figure}
+
+\begin{table}[t]
+\caption{Analysis 2: county ranks per window and rank change between
+consecutive windows (positive = moved toward rank 1). All 15 Arizona counties.}
+\label{tab:a2ranks}
+\centering
+\small
+\input{generated/a2_ranks.tex}
+\end{table}
+
+\paragraph{Results.} Pooled over Arizona, W2 (8{,}770 per 100{,}000 over 189
+days) and W4 (8{,}741 over 70 days) have nearly the same cumulative rate, but
+W4's average weekly rate (874.1) is 2.7 times W2's (324.8). W1 has the lowest
+cumulative rate (2{,}685; 167.8 per week). The pooled values are dominated by
+Maricopa, which holds 61.8\% of Arizona's April 2020 population.
+
+The county ranking changes from wave to wave (Figure~\ref{fig:a2},
+Table~\ref{tab:a2ranks}). A different county ranks first in each window: Yuma
+(W1), Graham (W2), Gila (W3) and Santa Cruz (W4). Rankings are more similar
+from W1 to W2 (Spearman $\rho=0.71$) than across the next two transitions
+($\rho=-0.10$ for W2 to W3 and $-0.09$ for W3 to W4). The largest changes are
+Yuma (2nd to 15th, W2 to W3), Santa Cruz (14th to 1st, W3 to W4), Greenlee (15th
+to 3rd, W2 to W3) and Graham (4th to 14th, W3 to W4). With 15 counties these
+correlations are descriptive only, and the window endpoints are our choices, so
+other endpoints could change individual ranks.
+
+% ---------------------------------------------------------------------
+\subsection{Analysis 3: Population density and reported case rates}
+\label{sec:a3}
+\paragraph{Method.} For the shared period 2020-12-31 to 2021-12-26 (360 days),
+we compute $R_c$ for every eligible county and compare it with April 2020
+population density (people per km$^2$). The start date is the earliest date shared by all 3{,}124 matched counties.
+The end date is the common boundary between W3 and W4. We summarize
+the relationship with the Spearman rank correlation and with the median rate in
+five equal-count density quintiles (\texttt{a3\_density.sql}).
+
+\paragraph{Coverage.} A county is eligible if it is in the 50 states or DC, has
+a population and land area above 0, and has observations on exactly both
+endpoint dates. \textbf{3{,}124 of 3{,}144 counties} are eligible, in 50 of the
+51 jurisdictions (\texttt{a3\_coverage.sql}). The 20 excluded counties are the
+unmatched counties of Section~\ref{sec:coverage}: all 9 in Connecticut (so
+Connecticut has no eligible county), the 5 New York City boroughs, and 6 in
+Alaska. All 15 Arizona counties are eligible. All eligible counties are kept,
+including outliers; no county has a negative net change.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/a3_density.pdf}
+\caption{Population density (log scale) versus net reported cases per
+100{,}000, 2020-12-31 to 2021-12-26, for 3{,}124 of 3{,}144 counties in the 50
+states and DC. Arizona counties are highlighted. Labelled points are the lowest
+rate and the three highest rates; all four counties have fewer than 10{,}000
+residents.}
+\label{fig:a3}
+\end{figure}
+
+\begin{table}[t]
+\caption{Analysis 3: net reported cases per 100{,}000 by population-density
+quintile (equal-count groups of eligible counties).}
+\label{tab:a3quint}
+\centering
+\small
+\input{generated/a3_quintiles.tex}
+\end{table}
+
+\paragraph{Results.} Across the 3{,}124 counties the median rate is 10{,}356 per
+100{,}000. We find only a weak association between density and reported case
+rate (Spearman $\rho = 0.077$). The median rate rises from 9{,}452 in the
+lowest-density quintile to 10{,}898 in the fourth, then falls to 10{,}040 in the
+highest-density quintile (Table~\ref{tab:a3quint}), so the relationship is not
+monotonic. Rates vary widely within every quintile, and the quintile
+interquartile ranges overlap. Arizona's counties fall inside the national spread
+(8{,}120 in Yuma to 14{,}795 in Graham); Maricopa, the densest (185.7 per
+km$^2$), has 11{,}996. These are associations between reported counts and
+density; they do not show that density causes higher or lower rates, and they
+do not account for differences in testing, age structure or other factors.
+
+\paragraph{Outliers and small populations.} The labelled extremes are
+Chattahoochee County, GA (42{,}515 per 100{,}000; population 9{,}566), Dimmit
+County, TX (37{,}374; 8{,}613), Northwest Arctic Borough, AK (25{,}436; 7{,}796)
+and Kalawao County, HI (0; population 80, no new reported cases in the period).
+Small populations can produce extreme per-capita rates, because a small change
+in cases moves the rate a lot. Counties under 10{,}000 residents are 23.3\% of
+eligible counties (727 of 3{,}124) but 38.7\% of the 31 counties with the
+highest rates (12 of 31). All counties are kept in the plot and in the
+statistics above.
+
+\paragraph{Excluded New York City boroughs.} The five boroughs have no
+county-level case data, because the NYT reports New York City as one series
+without a county FIPS code, so they are missing from Figure~\ref{fig:a3} and
+Table~\ref{tab:a3quint}. They hold 8{,}804{,}199 residents, 2.66\% of the April
+2020 population of all 3{,}144 counties in the 50 states and DC
+(331{,}464{,}948). Four of them exceed the maximum plotted density (San
+Francisco County, 7{,}228 per km$^2$): New York (28{,}871), Kings (15{,}227),
+Bronx (13{,}473) and Queens (8{,}542). Richmond (3{,}328) is within the plotted
+range. These exclusions leave the highest densities outside the observed range of the
+scatterplot and limit the interpretation of the quintile summaries and $\rho$ (\texttt{a3\_nyc\_exclusion.sql}).
+
+% ---------------------------------------------------------------------
+\subsection{Reproducibility}
+\label{sec:repro}
+The SQL inputs to the analyses are in \texttt{report/sql/}
+(\texttt{a1\_weekly}, \texttt{a1\_peaks}, \texttt{a2\_windows},
+\texttt{a2\_county\_ranks}, \texttt{a3\_density}, \texttt{a3\_coverage},
+\texttt{a3\_nyc\_exclusion}), each of
+which runs on its own:
+\begin{verbatim}
+sqlite3 -readonly "file:database/covid.db?mode=ro" \
+  < report/sql/a2_windows.sql
+\end{verbatim}
+\texttt{report/analysis/run\_analyses.py} opens the database read-only
+(\texttt{mode=ro}), runs these queries, computes the Spearman correlations, density quintiles, and descriptive summaries, and writes the CSV results (\texttt{report/results/}), the
+figures (\texttt{report/figures/}) and the tables included in this report
+(\texttt{report/generated/}). The SHA-256 checksum of \texttt{database/covid.db}
+was unchanged after the run. Environment: SQLite 3.51.0, Python 3.13.13, NumPy
+2.5.4, Matplotlib 3.10.7.
+
+% =====================================================================
+\section{SQLite index benchmark}
+\label{sec:benchmark}
+% =====================================================================
+\paragraph{Query.} We benchmarked retrieval by state and date for a case in
+which no specific county is given. The existing primary key begins with the
+county code. We tested whether an index beginning with the state code and
+continuing with date could reduce the work for this query:
+\begin{verbatim}
+SELECT county_fips, date, cases, deaths FROM covid
+WHERE state_fips = '04' AND date BETWEEN '2021-01-01' AND '2021-12-31'
+ORDER BY county_fips, date;
+\end{verbatim}
+
+\paragraph{Procedure.} \texttt{report/benchmark/benchmark\_index.py} copies
+\texttt{database/covid.db} (opened read-only) to a scratch file and runs all
+steps on the copy. It records \texttt{EXPLAIN QUERY PLAN}
+\citep{sqlite_eqp}, runs one warm-up and 21 timed iterations that fetch the full ordered result,
+creates \texttt{CREATE INDEX idx\_covid\_state\_date ON covid(state\_fips, date)},
+and repeats the measurement. It compares the row count and a SHA-256 hash of the
+full result before and after. SQLite 3.51.0, Python 3.13.13, Apple M1 Pro,
+macOS 26.2.
+
+\begin{table}[t]
+\caption{Benchmark after one warm-up per configuration, with 21 timed executions each. Both configurations return the same
+5{,}475 rows (15 counties $\times$ 365 days, identical SHA-256).}
+\label{tab:bench}
+\centering
+\small
+\begin{tabular}{lp{0.37\linewidth}rrr}
+\toprule
+Configuration & Observed access and sorting & Median (ms) & Min (ms) & Max (ms) \\
+\midrule
+Primary key only & Primary key index scan; temporary B-tree for the last ordering term
+       & 230.0 & 219.60 & 996.45 \\
+State and date index & Index search by state and date range; temporary B-tree for the full ordering
+       & 5.67 & 5.37 & 6.07 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Performance and indexing decision.}
+The experimental index reduced the median runtime from 230.0~ms to 5.67~ms,
+approximately $40.6\times$ for this query (Table~\ref{tab:bench}).
+The ordered results matched. The indexed plan still sorts because an index
+ordered by state and date does not provide the requested ordering by county
+and date. Building the index took 2.15~s in the saved benchmark. The recorded
+demonstration measured 73.4~MiB of index pages compared with 101.8~MiB for the
+\texttt{covid} table. We kept the index in the experiment and demonstration
+on temporary copies. The submitted database and DDL retain their primary
+key indexes. The storage and build costs are measurable, and this experiment
+evaluated only one workload on one machine.
+
+\paragraph{Reproducing the comparison.}
+The saved benchmark timings and query plans are in
+\texttt{report/benchmark/results/}. The commands in the benchmark
+directory's \texttt{DEMO.md} create a temporary copy and display the two query
+plans. The live demonstration times one warmed execution of a summary query
+in each configuration. The reported medians come from the separate Python
+benchmark, which fetches the full result set.
+
+\section{Limitations and future work}
+Case rates depend on reporting and testing, and the comparisons use one
+population snapshot for the entire period. The density analysis is
+descriptive and gives each eligible county one observation. Its geographic
+exclusions limit the range it represents, and it does not adjust for
+differences in testing, age structure, or other factors. The Arizona
+rankings also depend on the selected wave endpoints.
+
+Further work could reconcile historical and combined reporting areas with
+compatible Census denominators, incorporate comparable population snapshots,
+and evaluate index choices across several query patterns. A clean upstream
+rebuild, repeat load, and failed batch rollback should be tested separately
+from the read-only analyses presented here.
+
+\section{Conclusion}
+The relational design supports comparisons across dates and counties while
+making coverage and denominator choices explicit. All three Arizona focus
+counties peaked in January 2022, yet the leading county changed across the
+four selected statewide windows. Across eligible national counties, density
+showed little rank association with reported case rates. The benchmark
+demonstrates how matching an index to a state and date predicate can reduce
+query time for a specific workload.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% The NeurIPS template ends with \input{checklist.tex} (the paper checklist).
+% It is omitted here because this is a course report, not a submission.
+
+\end{document}

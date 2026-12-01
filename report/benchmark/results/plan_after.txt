@@ -1,0 +1,2 @@
+SEARCH covid USING INDEX idx_covid_state_date (state_fips=? AND date>? AND date<?)
+USE TEMP B-TREE FOR ORDER BY

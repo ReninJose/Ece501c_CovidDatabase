@@ -1,0 +1,4 @@
+county_name,county_fips,population,week_first_day,week_end,net_cases,rate_per_100k,n_weeks,n_negative_weeks
+Coconino County,005,145104,2022-01-10,2022-01-16,3580,2467.195942220752,156,2
+Maricopa County,013,4425102,2022-01-17,2022-01-23,88345,1996.4511552502067,164,0
+Pima County,019,1043435,2022-01-17,2022-01-23,18308,1754.589409019249,157,2
