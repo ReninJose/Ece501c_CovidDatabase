@@ -1,0 +1,383 @@
+:root {
+  --surface: #ffffff;
+  --page: #f9f9f9;
+  --text: #191919;
+  --text-2: #666666;
+  --border: #e7e7e7;
+  /* Roboto (Google Fonts, index.html) everywhere; system-ui only if it fails to load. */
+  --font: "Roboto", system-ui, sans-serif;
+  color-scheme: light dark; /* native controls (date picker icon) follow the theme */
+  /* Shared spacing scale (px). */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  /* Keyboard focus ring on the page's own surfaces (flips with the theme). */
+  --focus: #191919;
+  /* Map chrome (controls, notices, popups) sits on the light basemap in both themes,
+     so it uses fixed light inks and a dark focus ring. */
+  --map-surface: #ffffff;
+  --map-ink: #191919;
+  --map-ink-2: #666666;
+  --map-border: #d4d4d4;
+  --map-focus: #191919;
+  --map-warn: #8a5a00;
+  --map-warn-bg: #fff4d6;
+  --ctrl: 32px; /* map button size; 44px on mobile */
+  /* Notices on the page's own surfaces (County Trends), flipping with the theme. */
+  --warn: #8a5a00;
+  --warn-bg: #fff4d6;
+  --warn-border: #ecd9a6;
+  /* Arizona Waves heatmap: one sequential blue ramp (the report figure's), 0 -> highest. In dark mode
+     the same steps run the other way, so 0 recedes into the dark surface. Cell text picks the ink
+     (#191919 or #ffffff) with more contrast against each fill. */
+  --heat-1: #cce3fd; --heat-2: #9dc8f7; --heat-3: #6aabf1; --heat-4: #338ced;
+  --heat-5: #2370cd; --heat-6: #1757ac; --heat-7: #0e3d7e;
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--page);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919;
+    --page: #0b0b0b;
+    --text: #efefef;
+    --text-2: #9c9c9c;
+    --border: #303030;
+    --focus: #efefef;
+    --warn: #f0c66b;
+    --warn-bg: #2b2210;
+    --warn-border: #5a4520;
+    --heat-1: #0e3d7e; --heat-2: #1757ac; --heat-3: #2370cd; --heat-4: #338ced;
+    --heat-5: #6aabf1; --heat-6: #9dc8f7; --heat-7: #cce3fd;
+  }
+}
+
+* { box-sizing: border-box; }
+/* The hidden attribute must win over the display rules below (header controls, map layout). */
+[hidden] { display: none !important; }
+/* Type scale (px; the root font size stays at the browser default so rem dimensions do not shift):
+   title 28 (24 on mobile) / 700, panel heading 16 / 500, body and controls 14 / 400,
+   secondary 12-13. Weights 400, 500, 700 only: those are the Roboto weights loaded. */
+body { margin: 0; background: var(--page); font-size: 14px; }
+/* Form controls and MapLibre (whose CSS sets `font: 12px Helvetica Neue`, which also resets numerals)
+   do not inherit the page font, so set it on them explicitly. */
+button, input, select, textarea, .maplibregl-map, .maplibregl-popup-content {
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+h1 { font-size: 28px; line-height: 1.2; font-weight: 700; margin: 0 0 var(--space-1); }
+h2 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
+h3 { font-size: 13px; font-weight: 500; margin: 14px 0 4px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+p { margin: 0; }
+/* One visible focus ring for keyboard users; map chrome overrides the colour below. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+
+.app { display: flex; flex-direction: column; height: 100vh; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-5); padding: var(--space-4) var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+/* Date picker and timeline button: one row, wrapping below each other on narrow screens. */
+.header-controls {
+  --date-label-height: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-inline-size: 100%;
+}
+.header-controls > .date { line-height: var(--date-label-height); }
+.header-controls .date-range-message { inline-size: 0; min-inline-size: 100%; }
+.header-controls > .timeline-btn { margin-block-start: calc(var(--date-label-height) + var(--space-1)); }
+.timeline-btn {
+  min-width: 120px; min-height: 30px; padding: var(--space-1) var(--space-3);
+  font: inherit; font-size: 14px; font-weight: 500; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+}
+.timeline-btn:hover:not(:disabled) { background: var(--page); }
+.timeline-btn:disabled { color: var(--text-2); cursor: default; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.date { display: flex; flex-direction: column; flex-shrink: 0; font-size: 13px; color: var(--text-2); gap: var(--space-1); }
+.date input { font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+/* A typed date that is not complete or outside the data range: kept as a draft, never sent. */
+.date input[aria-invalid="true"] { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.date-range-message { max-inline-size: 18ch; color: var(--warn); font-size: 12px; }
+
+/* ---- Tabs: links (each tab has its own URL), the current one underlined ---- */
+.tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); }
+.tab {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-1);
+  color: var(--text-2); font-weight: 500; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab:hover { color: var(--text); }
+.tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--text); }
+
+.layout { flex: 1; display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+/* overflow: hidden keeps inset popups from widening the page (sideways scroll on phones). */
+.map-wrap { position: relative; min-height: 360px; overflow: hidden; }
+.map { position: absolute; inset: 0; }
+/* ---- Sidebar: both cards share one type scale and spacing rhythm ----
+   body 14px/1.45 (legend labels, coverage text, details, list)
+   meta 12px/1.4 muted (date, explanatory notes)
+   heading 16px/1.3 weight 500, 12px below; card padding 16px; 16px between cards, 12px between groups */
+.side { overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); border-left: 1px solid var(--border); }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: var(--space-4); font-size: 14px; line-height: 1.45; text-wrap: pretty; }
+.panel h2 { font-size: 16px; line-height: 1.3; font-weight: 500; margin: 0 0 var(--space-3); }
+
+.muted { color: var(--text-2); }
+.small { font-size: 12px; line-height: 1.4; }
+.panel > .small { margin-top: var(--space-3); } /* explanatory note at the end of a card */
+
+/* Coverage: count first, then the loaded date, then the optional missing-area list below a rule. */
+.coverage-summary { display: grid; gap: var(--space-1); }
+.stat strong { display: block; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; }
+.panel details { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.panel summary { cursor: pointer; color: var(--text); font-weight: 500; }
+.panel summary::marker { color: var(--text-2); }
+/* No height cap: the sidebar already scrolls, and a nested scroller makes the list harder to scan. */
+.fips-list { list-style: none; padding: 0; margin: var(--space-2) 0 0; }
+.fips-list li { padding: var(--space-1) 0; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
+.fips-list li:first-child { border-top: none; }
+
+/* Legend: fixed 18px swatch column so every dot and label lines up; equal row height and gap. */
+.legend { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.legend li { display: grid; grid-template-columns: 18px 1fr; column-gap: var(--space-3); align-items: center; min-height: 20px; }
+/* Square swatches: the map fills areas. The inset ring keeps the palest gold visible on white. */
+.swatch { width: 18px; height: 14px; border-radius: 3px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+
+/* ---- County Trends: same cards, type scale and spacing as the map sidebar ---- */
+/* Both views share this box. The map stays mounted off-stage (same size, invisible, inert) while
+   County Trends is shown, so its camera, date and pinned popup are kept. */
+.views { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.views > main { flex: 1; min-height: 0; }
+.layout.offstage { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+/* Descendants too: MapLibre sets `visibility: visible` on the expanded attribution
+   (.maplibregl-ctrl-attrib.maplibregl-compact-show), which would otherwise show through over County Trends. */
+.layout.offstage * { visibility: hidden !important; }
+.trends-main { overflow-y: auto; }
+.trends-page { max-width: 1200px; margin: 0 auto; padding: var(--space-4) var(--space-5) var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+/* Cards may shrink below their content (a chart drawn at an earlier, wider size; the summary table). */
+.trends-page > * { min-width: 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-4) var(--space-5); }
+.filters > .notice { flex-basis: 100%; }
+.county-select { flex: 1 1 360px; min-width: 0; display: grid; gap: var(--space-2); }
+.field-label { font-size: 13px; color: var(--text-2); }
+.filter-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); padding-top: 22px; }
+.filter-dates .timeline-btn { min-width: 0; }
+
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 2px 2px var(--space-3);
+  border: 1px solid var(--border); border-radius: 999px; background: var(--page); font-size: 14px; line-height: 1.4;
+}
+.chip-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.chip-remove {
+  width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.chip-remove:hover { color: var(--text); background: var(--border); }
+
+.combo { position: relative; }
+.combo input {
+  width: 100%; font: inherit; font-size: 14px; padding: var(--space-1) var(--space-2); min-height: 30px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.combo input:disabled { color: var(--text-2); }
+.combo-list {
+  position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; right: 0; max-height: 280px; overflow-y: auto;
+  list-style: none; margin: 0; padding: var(--space-1) 0; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+.combo-list li { padding: var(--space-2) var(--space-3); cursor: pointer; }
+.combo-list li.active { background: var(--page); }
+.combo-list .muted { font-size: 12px; margin-left: var(--space-1); }
+.combo-empty { color: var(--text-2); cursor: default !important; }
+
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+.chart-panel .chart-head h2 { margin-bottom: var(--space-1); }
+.chart-body { margin-top: var(--space-3); min-height: 340px; }
+.trends-chart { width: 100%; min-width: 0; overflow: hidden; }
+.chart-panel > .notice { margin-top: var(--space-3); }
+.empty {
+  display: grid; place-content: center; gap: var(--space-1); min-height: 340px; padding: var(--space-6) var(--space-4);
+  text-align: center; color: var(--text-2); border: 1px dashed var(--border); border-radius: 8px;
+}
+.empty-title { color: var(--text); font-size: 16px; font-weight: 500; }
+.empty p:not(.empty-title) { max-width: 520px; }
+.notice { margin: 0; padding: 6px var(--space-3); border: 1px solid var(--border); border-radius: 6px; font-size: 14px; line-height: 1.4; }
+.notice.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+
+.table-wrap { overflow-x: auto; }
+.summary { width: 100%; border-collapse: collapse; font-size: 14px; }
+.summary th, .summary td { padding: 6px var(--space-2); text-align: right; border-top: 1px solid var(--border); white-space: nowrap; }
+.summary thead th { border-top: none; color: var(--text-2); font-weight: 500; font-size: 13px; }
+/* Long headers wrap (balanced lines, bottom-aligned so the last line sits on the values); values stay on one line. */
+.summary thead th { white-space: normal; text-wrap: balance; vertical-align: bottom; line-height: 1.3; }
+.summary thead th:not(:first-child) { min-width: 92px; } /* at most three header lines */
+.summary th:first-child { text-align: left; padding-left: 0; }
+.summary tbody th { font-weight: 400; }
+
+/* ---- Arizona Waves: legend, 15 x 4 grid of cell buttons and a details card ---- */
+.waves-legend { margin-top: var(--space-3); max-width: 420px; }
+.waves-ramp { height: 12px; border-radius: 3px; margin-top: var(--space-2); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.waves-ticks { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.waves-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-4); align-items: start; }
+.waves-layout > * { min-width: 0; }
+.waves-grid { border-collapse: separate; border-spacing: 2px; width: 100%; table-layout: fixed; font-size: 14px; }
+.waves-grid th { font-weight: 400; color: var(--text-2); font-size: 13px; line-height: 1.3; }
+.waves-grid thead th { vertical-align: bottom; text-align: center; padding: 0 2px var(--space-2); }
+.waves-grid .waves-corner { width: 108px; text-align: left; }
+.waves-grid tbody th { text-align: left; color: var(--text); padding-right: var(--space-2); overflow-wrap: anywhere; }
+.waves-wlabel { display: block; color: var(--text); font-weight: 500; font-size: 14px; }
+.waves-wdates, .waves-wdays { display: block; font-size: 12px; }
+.waves-grid td { padding: 0; }
+.waves-cell {
+  display: block; width: 100%; min-height: 36px; padding: 0 var(--space-1); border: 0; border-radius: 4px;
+  font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: center;
+}
+.waves-cell:hover { box-shadow: inset 0 0 0 2px var(--surface); }
+.waves-cell[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: 1px; }
+.waves-card { position: sticky; top: var(--space-4); }
+.waves-card h2 { margin-bottom: var(--space-1); }
+.waves-card-when { margin-bottom: var(--space-3); }
+.waves-card-when strong { color: var(--text); font-weight: 500; }
+.waves-dl { margin: 0; display: grid; gap: var(--space-3); }
+.waves-dl > div { display: grid; gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.waves-dl dt { font-size: 13px; color: var(--text-2); }
+.waves-dl dd { margin: 0; font-weight: 500; }
+.waves-dl dd.small { font-weight: 400; }
+.waves-big { font-size: 22px; line-height: 1.2; font-weight: 700 !important; }
+
+/* ---- Population Density ---- */
+.density-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); align-items: start; }
+.density-cards > * { min-width: 0; }
+.density-cards .panel > p + p { margin-top: var(--space-3); }
+.density-excl { margin: var(--space-3) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-2); }
+
+/* ---- Map chrome: same font, spacing scale, borders and radius as the sidebar, fixed light inks ---- */
+/* Top-left row: Reset button, then notices. It wraps instead of overlapping, and stops short of the
+   zoom buttons in the top-right corner. */
+.map-toolbar {
+  position: absolute; z-index: 2; top: var(--space-3); left: var(--space-3);
+  right: calc(var(--space-3) * 2 + var(--ctrl));
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2);
+  pointer-events: none; /* the empty part of the row must not block the map */
+}
+.map-toolbar > * { pointer-events: auto; }
+.reset-map, .map-notice {
+  border: 1px solid var(--map-border); border-radius: 6px; background: var(--map-surface); color: var(--map-ink);
+  font: inherit; font-size: 14px; line-height: 1.4; padding: 6px var(--space-3);
+}
+.reset-map { min-height: var(--ctrl); cursor: pointer; flex: none; }
+.reset-map:hover:not(:disabled) { background: #f2f2f2; }
+.reset-map:disabled { color: var(--map-ink-2); cursor: default; }
+.map-notice { margin: 0; max-width: 360px; }
+.map-notice.warn { color: var(--map-warn); background: var(--map-warn-bg); border-color: #ecd9a6; }
+
+/* MapLibre zoom buttons and attribution: the same border, radius and size, no drop shadow. */
+.maplibregl-ctrl-top-right .maplibregl-ctrl { margin: var(--space-3) var(--space-3) 0 0; }
+.maplibregl-ctrl-group:not(:empty) { box-shadow: none; border: 1px solid var(--map-border); border-radius: 6px; background: var(--map-surface); }
+.maplibregl-ctrl-group button { width: var(--ctrl); height: var(--ctrl); }
+.maplibregl-ctrl-group button + button { border-top-color: var(--map-border); }
+
+/* Dark focus ring on everything drawn over the light map, in both themes. Buttons inside a
+   control group or popup use an inset ring so a neighbour or the popup edge cannot hide it. */
+.map-wrap :focus-visible { outline: 2px solid var(--map-focus); outline-offset: 2px; }
+.maplibregl-ctrl button:focus, .maplibregl-ctrl button:focus-visible { box-shadow: none; }
+.maplibregl-ctrl-group button:focus-visible,
+.maplibregl-popup-close-button:focus-visible { outline-offset: -3px; }
+.maplibregl-ctrl-group button:first-child:focus-visible { border-radius: 5px 5px 0 0; }
+.maplibregl-ctrl-group button:last-child:focus-visible { border-radius: 0 0 5px 5px; }
+.maplibregl-canvas:focus-visible { outline-offset: -2px; }
+
+/* Alaska and Hawaii insets: fixed views (no pan or zoom), hover and click like the main map.
+   Light inks on a light land colour, like the basemap and popups. overflow stays visible so a
+   pinned popup can extend over the main map. */
+.insets { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: flex-end; gap: 8px; z-index: 2; }
+.inset { position: relative; background: #f2f2ef; border: 1px solid #c9c9c9; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.inset-ak { width: 210px; height: 140px; }
+.inset-hi { width: 140px; height: 96px; }
+.inset-map { position: absolute; inset: 0; }
+.inset .maplibregl-map { overflow: visible; }
+/* A popup inside a small inset would otherwise shrink to the inset's width. */
+.inset .maplibregl-popup { width: max-content; z-index: 3; } /* above the inset label */
+/* The inset with an open popup sits above its neighbour, so the popup is never covered. */
+.inset:has(.maplibregl-popup) { z-index: 1; }
+.inset-label { position: absolute; top: 4px; left: 6px; font-size: 12px; font-weight: 500; color: #4a4a4a; pointer-events: none; }
+
+/* Map popup: always on the light basemap, so it uses fixed light inks. */
+.maplibregl-popup-content {
+  padding: var(--space-2) var(--space-3); color: var(--map-ink); font-size: 14px; line-height: 1.4;
+  border: 1px solid var(--map-border); border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+.tip-title { font-weight: 700; }
+.tip-fips { color: #666666; font-weight: 400; font-size: 13px; }
+.tip-status { color: #666666; font-size: 13px; margin: 2px 0 4px; }
+.tip table { border-collapse: collapse; }
+.tip th { text-align: left; font-weight: 400; color: #666666; padding: 1px 12px 1px 0; }
+.tip td { text-align: right; }
+.tip-hint { color: #666666; font-size: 12px; margin-top: var(--space-1); }
+.tip-action {
+  display: block; width: 100%; margin-top: var(--space-2); min-height: var(--ctrl); padding: var(--space-1) var(--space-3);
+  font: inherit; font-size: 14px; font-weight: 500; color: var(--map-ink); background: var(--map-surface);
+  border: 1px solid var(--map-ink); border-radius: 6px; cursor: pointer;
+}
+.tip-action:hover { background: #f2f2f2; }
+.pinned .maplibregl-popup-content { padding-right: 32px; border-color: var(--map-ink); box-shadow: 0 0 0 0.5px var(--map-ink), 0 2px 8px rgba(0, 0, 0, 0.16); }
+.pinned .maplibregl-popup-close-button { font-size: 18px; width: 28px; height: 28px; color: var(--map-ink-2); border-radius: 0 7px 0 6px; }
+.pinned .maplibregl-popup-close-button:hover { color: var(--map-ink); background: #f2f2f2; }
+
+@media (max-width: 760px) {
+  h1 { font-size: 24px; }
+  /* Stack the title block and the date picker. */
+  .header { flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); }
+  .layout { grid-template-columns: 1fr; grid-template-rows: 60vh auto; }
+  /* Let the page grow and scroll on narrow screens; with a fixed 100vh app the sidebar was a
+     168px scrolling strip under the map. */
+  .app { height: auto; min-height: 100vh; }
+  .side { border-left: none; border-top: 1px solid var(--border); padding: var(--space-4); overflow: visible; }
+  /* Comfortable tap targets (44px) for the map buttons, the date input and the list toggle. */
+  :root { --ctrl: 44px; }
+  .date input, .timeline-btn, .combo input { min-height: 44px; }
+  .tabs { padding: 0 var(--space-4); }
+  .tab { min-height: 44px; }
+  .trends-main { overflow: visible; }
+  .views { flex: none; overflow: clip; } /* an off-stage map taller than the trends page adds no scroll */
+  /* Same width and 60vh map as on-stage; height follows its own content, not the trends page. */
+  .layout.offstage { bottom: auto; }
+  .trends-page { padding: var(--space-4); }
+  .filter-dates { padding-top: 0; }
+  .tabs { flex-wrap: wrap; column-gap: var(--space-4); } /* four tabs wrap to a second row; none hidden off-screen */
+  .tab { white-space: nowrap; }
+  .waves-layout { grid-template-columns: minmax(0, 1fr); }
+  .waves-grid { border-spacing: 1px; }
+  .waves-grid .waves-corner { width: 76px; }
+  .waves-grid tbody th { font-size: 13px; padding-right: var(--space-1); }
+  .waves-cell { min-height: 44px; padding: 0; font-size: 13px; }
+  /* The card stays at the bottom of the screen while scrolling the grid, so a tap shows its details. */
+  .waves-card { position: static; padding: var(--space-3); }
+  .waves-card.is-pinned { position: sticky; top: auto; bottom: 0; z-index: 1; box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.12); }
+  .waves-card .waves-dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .waves-card .waves-dl > div { padding-top: var(--space-2); }
+  .waves-card .waves-dl dd.small, .waves-card-note { display: none; } /* full wording is in each cell's label */
+  .waves-card-when { margin-bottom: var(--space-2); }
+  .waves-big { font-size: 18px; }
+  .density-cards { grid-template-columns: minmax(0, 1fr); }
+  .filter-dates .date { flex: 1 1 140px; }
+  .chip-remove { width: 44px; height: 44px; margin: -6px -2px -6px 0; } /* 44px target, chip stays compact */
+  .combo-list li { min-height: 44px; display: flex; align-items: center; }
+  .panel details { padding-top: 0; }
+  .panel summary { padding: var(--space-3) 0; min-height: 44px; }
+  .pinned .maplibregl-popup-content { padding-right: 40px; }
+  .pinned .maplibregl-popup-close-button { width: 36px; height: 36px; }
+  .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 32px; }
+  .maplibregl-ctrl-attrib-button { width: 32px; height: 32px; background-position: center; }
+  .insets { left: 8px; bottom: 8px; gap: 6px; }
+  .inset-ak { width: 150px; height: 100px; }
+  .inset-hi { width: 100px; height: 68px; }
+  /* Keep the map attribution above the insets, which fill most of the bottom edge. */
+  .map .maplibregl-ctrl-bottom-right { bottom: 112px; }
+}

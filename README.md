@@ -2,6 +2,29 @@
 
 A SQLite database of U.S. county-level COVID-19 cases and deaths, combined with county population and land area. Population and land area come from the U.S. Census Bureau API. COVID-19 data comes from the [New York Times COVID-19 dataset](https://github.com/nytimes/covid-19-data).
 
+## Run the web app
+
+You’ll need Python, Node.js 22.12 or later, and a populated `database/covid.db`.
+
+From the project root, start the API in one terminal:
+
+```bash
+python3 -m venv .venv  # first time only
+source .venv/bin/activate
+python -m pip install -r requirements.txt  # first time only
+python -m uvicorn dashboard.backend.main:app --port 8000
+```
+
+From the project root, start the frontend in a second terminal:
+
+```bash
+cd dashboard/frontend
+npm ci  # first time or after dependency changes
+npm run dev
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). See the [dashboard README](dashboard/README.md) for more details.
+
 ## Setup
 
 Run the setup script from the project root:
