@@ -225,3 +225,14 @@ database/covid.db
 
 # Dashboard frontend (dist/ is already ignored above)
 dashboard/frontend/node_modules/
+
+# Local editor files and report exports
+.DS_Store
+/.vscode/
+/AGENTS.md
+/nips2015.docx
+/report/figures/a1_weekly.png
+/report/figures/a2_heatmap.png
+/report/figures/a3_density.png
+/report/overleaf_report.zip
+/sample_latext_report/
